@@ -604,6 +604,7 @@ def _make_diagnostics_aggregator():
     """A real DiagnosticsAggregator against a trivial subscription-
     recording stub node (mirrors test_diagnostics_aggregator.py's own
     FakeNode) -- real execution over a hand-rolled fake aggregator."""
+    pytest.importorskip("diagnostic_msgs")  # ROS 2 only; the Engine without ROS has no diagnostics aggregator
     from xparo.diagnostics_aggregator import DiagnosticsAggregator
 
     class _StubNode:

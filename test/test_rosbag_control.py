@@ -7,14 +7,22 @@ synchronously (unlike real rclpy, which runs it on the executor), so the
 full resync()/handle_start()/handle_stop() callback chains execute inline
 and are directly assertable without spinning anything.
 """
+import os
+import time
 from unittest.mock import MagicMock
 
 import pytest
 
 from xparo.rosbag_control import (
     RosbagControl, CLOSED, PAUSED, WRITING, UNKNOWN, is_any_rosbag_process_running,
-    FIRST_CHECK_DELAY_SEC, SERVICE_WAIT_SEC,
+    FIRST_CHECK_DELAY_SEC, SERVICE_WAIT_SEC, RECORDER_SERVICES_AVAILABLE, RECORDER_START_GRACE_SEC,
 )
+
+# Foxy / Humble / Kilted (and no ROS): RosbagControl refuses to start there -- test_ros_versions.py covers that.
+# Jazzy, Lyrical and Rolling have the services: there a missing or broken rosbag2 fails loudly instead of skipping.
+pytestmark = pytest.mark.skipif(
+    not RECORDER_SERVICES_AVAILABLE and os.environ.get("ROS_DISTRO") not in ("jazzy", "lyrical", "rolling"),
+    reason="this rosbag2 has no recorder Record service (Foxy, Humble, Kilted)")
 
 
 class FakeFuture:
@@ -130,10 +138,11 @@ def _make_control(bag_dir='/tmp/bags', start_mode='task', start_delay_seconds=0)
     control._start_delay_timer = None
     control.owns_launch_process = True
     _init_runtime_state(control)
-    from rosbag2_interfaces.srv import Record, Stop, Resume, SplitBagfile, IsPaused, IsDiscoveryRunning
+    from rosbag2_interfaces.srv import Record, Stop, Resume, Pause, SplitBagfile, IsPaused, IsDiscoveryRunning
     control.record_client = node.create_client(Record, '/rosbag2_recorder/record')
     control.stop_client = node.create_client(Stop, '/rosbag2_recorder/stop')
     control.resume_client = node.create_client(Resume, '/rosbag2_recorder/resume')
+    control.pause_client = node.create_client(Pause, '/rosbag2_recorder/pause')
     control.split_client = node.create_client(SplitBagfile, '/rosbag2_recorder/split_bagfile')
     control.is_paused_client = node.create_client(IsPaused, '/rosbag2_recorder/is_paused')
     control.is_discovery_client = node.create_client(IsDiscoveryRunning, '/rosbag2_recorder/is_discovery_running')
@@ -185,7 +194,7 @@ def test_boot_sequence_stops_a_session_left_open_at_launch():
     instead of opening a fresh, correctly-timestamped session.
     """
     node = FakeNode()
-    from rosbag2_interfaces.srv import Record, Stop, Resume, SplitBagfile, IsPaused, IsDiscoveryRunning
+    from rosbag2_interfaces.srv import Record, Stop, Resume, Pause, SplitBagfile, IsPaused, IsDiscoveryRunning
     control = RosbagControl.__new__(RosbagControl)
     control.node = node
     control.bag_dir = '/tmp/bags'
@@ -194,6 +203,7 @@ def test_boot_sequence_stops_a_session_left_open_at_launch():
     control.record_client = node.create_client(Record, '/rosbag2_recorder/record')
     control.stop_client = node.create_client(Stop, '/rosbag2_recorder/stop')
     control.resume_client = node.create_client(Resume, '/rosbag2_recorder/resume')
+    control.pause_client = node.create_client(Pause, '/rosbag2_recorder/pause')
     control.split_client = node.create_client(SplitBagfile, '/rosbag2_recorder/split_bagfile')
     control.is_paused_client = node.create_client(IsPaused, '/rosbag2_recorder/is_paused')
     control.is_discovery_client = node.create_client(IsDiscoveryRunning, '/rosbag2_recorder/is_discovery_running')
@@ -295,6 +305,106 @@ def test_handle_stop_from_writing_calls_stop():
 
     control.handle_stop()
     assert len(control.stop_client.calls) == 1
+
+
+class TestStopOnLyricalAndRolling:
+    """XA1 matrix 2026-12-12, live in ros:lyrical / ros:rolling: their recorder's stop() no
+    longer pauses (Jazzy's does), so after Stop is_discovery_running False + is_paused False --
+    the reading resync() takes for a named-topics recording still WRITING. The node logged
+    "VERIFICATION MISMATCH: expected closed ... reports writing", kept showing "recording",
+    and skipped the next Start as "Already recording"."""
+
+    def _writing(self):
+        control = _make_control()
+        control.is_discovery_client.queue_response(_discovery_response(True))
+        control.is_paused_client.queue_response(_paused_response(False))
+        control.resync()
+        assert control.state == WRITING
+        return control
+
+    def test_stop_pauses_the_recorder_before_stopping_it(self):
+        control = self._writing()
+        order = []
+        control.pause_client.call_async = lambda req: order.append('pause') or FakeFuture(result=MagicMock())
+        control.stop_client.call_async = lambda req: order.append('stop') or FakeFuture(result=MagicMock())
+
+        control.handle_stop()
+
+        assert order == ['pause', 'stop']
+
+    def test_a_recorder_without_the_pause_service_is_still_stopped(self):
+        control = self._writing()
+        control.pause_client.service_available = False
+
+        control.handle_stop()
+
+        assert control.pause_client.calls == [] and len(control.stop_client.calls) == 1
+
+    def test_a_failed_pause_still_stops(self):
+        control = self._writing()
+        control.pause_client.queue_response(FakeFuture(exception=RuntimeError('recorder gone')))
+
+        control.handle_stop()
+
+        assert len(control.stop_client.calls) == 1
+
+    def test_a_pause_that_never_answers_still_stops_once(self):
+        """A recorder killed mid-call never answers the pause: _busy held the watchdog off and Stop was never
+        sent. After SERVICE_WAIT_SEC it stops anyway -- once, even if the answer turns up later."""
+        control = self._writing()
+        callbacks = []
+
+        class NeverAnswers(FakeFuture):
+            def add_done_callback(self, cb):
+                callbacks.append(cb)       # held: the answer hasn't come
+        control.pause_client.queue_response(NeverAnswers())
+
+        control.handle_stop()
+        assert control.stop_client.calls == [] and control._busy
+
+        control.node.fire_timers(SERVICE_WAIT_SEC)
+        assert len(control.stop_client.calls) == 1 and not control._busy
+
+        callbacks[0](FakeFuture(result=MagicMock()))   # the late answer
+        assert len(control.stop_client.calls) == 1
+
+
+class TestRecorderStartGrace:
+    """Boot: the launch starts the recorder beside the node, and health reported 'recorder unreachable' (error)
+    before its first answer -- one spurious problem on every start (XA1 review section 6)."""
+
+    def _statuses(self, control):
+        from xparo import health
+        rosbag = {"alive": control.recorder_alive, "state": control.state,
+                  "owns_launch_process": True, "starting": control.starting}
+        return [s for s in health.self_statuses({"mode": "websocket", "connected": True}, rosbag, {}, None)
+                if s[0] == health.SELF_PREFIX + 'rosbag recorder']
+
+    def _fresh(self):
+        control = _make_control()
+        control.recorder_alive = False
+        control.started_at = time.monotonic()
+        control.ever_reachable = False
+        return control
+
+    def test_a_recorder_that_has_not_answered_yet_is_starting_not_an_error(self):
+        control = self._fresh()
+        assert control.starting
+        assert self._statuses(control) == [('xparo: rosbag recorder', 'ok', 'waiting for the recorder to start')]
+
+    def test_after_the_grace_period_it_is_an_error(self):
+        control = self._fresh()
+        control.started_at -= RECORDER_START_GRACE_SEC + 1
+        assert not control.starting
+        assert self._statuses(control)[0][1] == 'error'
+
+    def test_once_it_has_answered_losing_it_is_an_error_at_once(self):
+        control = self._fresh()
+        control._note_reachable(True)
+        control.recorder_alive = False
+        control._note_reachable(False)
+        assert not control.starting
+        assert self._statuses(control)[0][1] == 'error'
 
 
 class TestNamedTopicsRecording:

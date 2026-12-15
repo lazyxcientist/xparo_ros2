@@ -37,7 +37,8 @@ def robot(tmp_path):
     clone of it, plus the build/ and install/ dirs colcon would leave."""
     upstream = tmp_path / "upstream"
     upstream.mkdir()
-    git(upstream, "init", "-q", "-b", "main")
+    git(upstream, "init", "-q")
+    git(upstream, "symbolic-ref", "HEAD", "refs/heads/main")  # not `init -b`: git < 2.28 (Ubuntu 20.04) lacks it
     v1 = commit(upstream, "package.xml", "<package><name>xparo</name></package>", "v1")
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "clone", "-q", "--bare", str(upstream), str(origin)], check=True)

@@ -69,11 +69,38 @@ import time
 
 import psutil
 
-from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
-from std_msgs.msg import String, Bool
-from rosbag2_interfaces.srv import (
-    Record, Stop, SplitBagfile, IsPaused, Resume, IsDiscoveryRunning,
-)
+# Without ROS 2 at all (`pip install`, the standalone Engine) this module is
+# still imported for its constants and config helpers (blackbox_manager.py,
+# engine.py, launch/xparo_launch.py); only RosbagControl needs ROS 2.
+try:
+    from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
+    from std_msgs.msg import String, Bool
+except ImportError:
+    QoSProfile = ReliabilityPolicy = HistoryPolicy = String = Bool = None
+# rosbag2's recorder Record / IsDiscoveryRunning services: Jazzy, Lyrical
+# and Rolling have them; Foxy's and Humble's rosbag2 never had them and
+# Kilted's hasn't either. There RECORDER_SERVICES_AVAILABLE is False and
+# xparo_ros.py runs without recording control instead of failing to start
+# (XA1 matrix, 2026-12-12).
+try:
+    from rosbag2_interfaces.srv import (
+        Record, Stop, SplitBagfile, IsPaused, Pause, Resume, IsDiscoveryRunning,
+    )
+    _ROSBAG2_MISSING = False
+except ImportError as _e:
+    Record = Stop = SplitBagfile = IsPaused = Pause = Resume = IsDiscoveryRunning = None
+    # no rosbag2_interfaces at all: rosbag2 isn't installed (ros-core), except on Foxy, which never had it
+    _ROSBAG2_MISSING = (isinstance(_e, ModuleNotFoundError)
+                        and os.environ.get("ROS_DISTRO", "").lower() not in ("", "foxy"))
+RECORDER_SERVICES_AVAILABLE = QoSProfile is not None and Record is not None
+if _ROSBAG2_MISSING:
+    RECORDER_SERVICES_MISSING = (
+        "Recording control is off: rosbag2 is not installed (sudo apt install ros-%s-rosbag2; on Jazzy, "
+        "Lyrical and Rolling that turns it on). Everything else works." % os.environ["ROS_DISTRO"].lower())
+else:
+    RECORDER_SERVICES_MISSING = (
+        "Recording control is off: this ROS 2's rosbag2 recorder has no Record service "
+        "(Jazzy, Lyrical and Rolling have it; Foxy, Humble and Kilted don't). Everything else works.")
 
 # Recording config synced from Project_Dashboard (apps/analytics/
 # data_analyis.py's GET_rosbag_config/EDIT_rosbag_config), persisted here
@@ -136,7 +163,7 @@ RELIABLE_QOS = QoSProfile(
     reliability=ReliabilityPolicy.RELIABLE,
     history=HistoryPolicy.KEEP_LAST,
     depth=10,
-)
+) if QoSProfile is not None else None
 
 SERVICE_WAIT_SEC = 2.0   # delay between retries of a call whose service isn't up yet
 MAX_RETRIES = 3
@@ -144,6 +171,9 @@ MAX_RETRIES = 3
 # that IS running is usually not discovered yet the instant this node
 # starts, and saying "no recorder" then would be wrong.
 FIRST_CHECK_DELAY_SEC = 1.5
+# The launch starts the recorder beside this node: until it has answered once (or this long has passed),
+# "not reachable" means "still starting", not an error (it was a spurious boot-time error in health).
+RECORDER_START_GRACE_SEC = 15.0
 # A start requested while no recorder is reachable (dashboard Start, the
 # /ros2_bag_control topic, auto-start at boot) is remembered this long and
 # fires as soon as a recorder appears, instead of being dropped.
@@ -169,6 +199,8 @@ class RosbagControl:
     """
 
     def __init__(self, node, bag_dir, start_mode='auto', start_delay_seconds=0, owns_launch_process=True):
+        if not RECORDER_SERVICES_AVAILABLE:
+            raise RuntimeError(RECORDER_SERVICES_MISSING)
         self.node = node
         self.bag_dir = bag_dir
         # 'auto' -- auto-start recording at boot (after the delay below,
@@ -198,6 +230,8 @@ class RosbagControl:
 
         self.state = UNKNOWN
         self.recorder_alive = False
+        self.started_at = time.monotonic()
+        self.ever_reachable = False
         # None until the first check has run; then whether the recorder
         # was reachable last time -- "unreachable" is logged once per
         # transition, not on every watchdog tick (it used to log the same
@@ -211,6 +245,7 @@ class RosbagControl:
         self.record_client = node.create_client(Record, '/rosbag2_recorder/record')
         self.stop_client = node.create_client(Stop, '/rosbag2_recorder/stop')
         self.resume_client = node.create_client(Resume, '/rosbag2_recorder/resume')
+        self.pause_client = node.create_client(Pause, '/rosbag2_recorder/pause')
         self.split_client = node.create_client(SplitBagfile, '/rosbag2_recorder/split_bagfile')
         self.is_paused_client = node.create_client(IsPaused, '/rosbag2_recorder/is_paused')
         self.is_discovery_client = node.create_client(
@@ -264,6 +299,12 @@ class RosbagControl:
         first_check = self._boot_sequence if self.owns_launch_process else None
         self._after(FIRST_CHECK_DELAY_SEC, lambda: self.resync(on_done=first_check))
 
+    @property
+    def starting(self):
+        """True while a recorder that has never answered may still be starting (see RECORDER_START_GRACE_SEC)."""
+        return (not getattr(self, 'ever_reachable', True)
+                and time.monotonic() - getattr(self, 'started_at', 0.0) < RECORDER_START_GRACE_SEC)
+
     def _after(self, delay_sec, callback):
         """One-shot timer on the host node. Nothing here may block: every
         callback of the xparo node (subscriptions, BT nodes waiting on
@@ -283,6 +324,8 @@ class RosbagControl:
 
     def _note_reachable(self, reachable):
         """Logs recorder reachability only when it changes."""
+        if reachable:
+            self.ever_reachable = True
         if reachable == self._reported_reachable:
             return
         first = self._reported_reachable is None
@@ -404,7 +447,7 @@ class RosbagControl:
 
     def _set_state(self, new_state, on_done):
         if self.state != UNKNOWN and new_state != self.state:
-            self.node.get_logger().warn(f'State mismatch: node had {self.state}, recorder reports {new_state}. Correcting.')
+            self.node.get_logger().warning(f'State mismatch: node had {self.state}, recorder reports {new_state}. Correcting.')
         self.state = new_state
         if on_done:
             on_done()
@@ -455,7 +498,7 @@ class RosbagControl:
         elif cmd == 'stop':
             self.handle_stop()
         elif cmd in ('save', 'split'):
-            self.node.get_logger().warn(
+            self.node.get_logger().warning(
                 'save/split is DISABLED: single-mcap-file mode is required, and '
                 'split_bagfile always creates a second file by definition. '
                 'No action taken.'
@@ -463,7 +506,7 @@ class RosbagControl:
         elif cmd == 'status':
             self.node.get_logger().info(f'state={self.state}, recorder_alive={self.recorder_alive}')
         else:
-            self.node.get_logger().warn(f'Unknown command "{cmd}" -- ignored, no state change.')
+            self.node.get_logger().warning(f'Unknown command "{cmd}" -- ignored, no state change.')
 
     def handle_start(self):
         if self.state == UNKNOWN:
@@ -473,7 +516,7 @@ class RosbagControl:
                 # would recurse without end. Instead the request is kept
                 # and fires once a recorder appears (see _note_reachable).
                 self._pending_start_until = time.monotonic() + PENDING_START_WINDOW_SEC
-                self.node.get_logger().warn(
+                self.node.get_logger().warning(
                     f'Recording requested, but no rosbag2 recorder is running -- it will start if one '
                     f'appears within {PENDING_START_WINDOW_SEC:.0f}s.')
                 return
@@ -521,16 +564,42 @@ class RosbagControl:
                 on_done()
             return
         if self.state == UNKNOWN:
-            self.node.get_logger().warn('State unknown -- attempting stop anyway to avoid a dangling session.')
-        self._call(self.stop_client, Stop.Request(), 'stop',
-                   on_ok=lambda: self._verify_after(CLOSED, 'Stop issued, bag should be finalized.', on_done=on_done))
+            self.node.get_logger().warning('State unknown -- attempting stop anyway to avoid a dangling session.')
+
+        def stop():
+            self._call(self.stop_client, Stop.Request(), 'stop',
+                       on_ok=lambda: self._verify_after(CLOSED, 'Stop issued, bag should be finalized.', on_done=on_done))
+
+        # Pause first, then stop. Jazzy's recorder pauses inside stop(); Lyrical's and
+        # Rolling's don't, so a stopped recorder there read "not discovering + not paused"
+        # = WRITING (see resync): the panel kept saying "recording" and the next Start was
+        # skipped as "already recording" (XA1 matrix, 2026-12-12). Best effort: a recorder
+        # without the pause service is still stopped.
+        if not self.pause_client.service_is_ready():
+            stop()
+            return
+        self._busy = True
+        done = []
+
+        def _paused(_future=None):
+            # whichever comes first: the pause's answer, or SERVICE_WAIT_SEC without one (a recorder killed
+            # mid-call never answers; _busy would then hold the watchdog off and Stop would never be sent)
+            if done:
+                return
+            done.append(True)
+            self._busy = False
+            stop()
+
+        self.pause_client.call_async(Pause.Request()).add_done_callback(_paused)
+        if not done:
+            self._after(SERVICE_WAIT_SEC, _paused)
 
     def handle_split(self):
         """DISABLED -- unreachable from control_cb. Kept in case single-file
         mode requirement changes later. split_bagfile always creates a
         second file, incompatible with the current one-file requirement."""
         if self.state != WRITING:
-            self.node.get_logger().warn(f'Not actively writing (state={self.state}) -- nothing meaningful to save.')
+            self.node.get_logger().warning(f'Not actively writing (state={self.state}) -- nothing meaningful to save.')
             return
         self._call(self.split_client, SplitBagfile.Request(), 'split_bagfile',
                    on_ok=lambda: self.node.get_logger().info('Checkpoint saved (bag split).'))
@@ -546,7 +615,7 @@ class RosbagControl:
         apart -- never waited for in place (see _after)."""
         if not client.service_is_ready():
             if retries_left > 0:
-                self.node.get_logger().warn(f'{name} service not ready, retrying ({retries_left} left)...')
+                self.node.get_logger().warning(f'{name} service not ready, retrying ({retries_left} left)...')
                 self._after(SERVICE_WAIT_SEC,
                             lambda: self._call_checked(client, request, name, on_response, retries_left - 1))
             else:
@@ -564,7 +633,7 @@ class RosbagControl:
                 res = f.result()
             except Exception as e:
                 if retries_left > 0:
-                    self.node.get_logger().warn(f'{name} call failed ({e}), retrying ({retries_left} left)...')
+                    self.node.get_logger().warning(f'{name} call failed ({e}), retrying ({retries_left} left)...')
                     self._after(SERVICE_WAIT_SEC,
                                 lambda: self._call_checked(client, request, name, on_response, retries_left - 1))
                 else:

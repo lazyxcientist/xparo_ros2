@@ -24,6 +24,7 @@ below) and want to poke at what it can do.
 - [The dispatch-key API, capability by capability](#the-dispatch-key-api-capability-by-capability)
 - [Prompts, task history, and the other dashboard databases](#prompts-task-history-and-the-other-dashboard-databases)
 - [Three ways to test each capability](#three-ways-to-test-each-capability)
+- [Robot model sync (`xparo_urdf`)](#robot-model-sync-xparo_urdf)
 - [Auth: project secret vs. per-robot credential](#auth-project-secret-vs-per-robot-credential)
 - [Rosbag recording](#rosbag-recording)
 - [Tethered transport (`tethered_tcp`)](#tethered-transport-tethered_tcp)
@@ -525,6 +526,37 @@ ros2 topic echo /bt_xparo_log
 ```
 
 ---
+
+## Robot model sync (`xparo_urdf`)
+
+`xparo/urdf_sync.py` (module docstring = the full behaviour). Unit tests, no ROS daemon and no server:
+
+```bash
+pytest -c ros_packages/pytest.ini ros_packages/src/xparo/test/test_urdf_sync.py
+```
+
+They cover xacro expansion (the real `xacro` when installed), mesh resolution (`package://`,
+`$(find)`-style absolute paths mapped back to `package://`, other files under `xparo_meshes/`, a glTF
+with buffer files in a folder of its own there so same-named buffers never collide),
+the file-type/size/count caps, the set hash, the 10 s change watch, the backoff (Retry-After on
+503/429, 24 h after a 404) and that nothing is sent when `xparo_urdf` is empty. Refusals: a mesh the
+website refuses is left out with a log line naming its path and the rest is synced (never re-sent until
+the file changes, kept in `urdf_sync.json`); a set refused for its content waits for a change; 402 /
+project-full answers retry hourly; `paused` (sync off on the page, also on /file mid-round, or the model
+deleted there) is asked again every 6 minutes; an acknowledged set is offered again once an hour (`same`,
+nothing sent); a file refused because the model is full (413 avatar_full / too_many_files) refuses the
+set until it changes; an offer larger than the website's 1 MB offer cap is never sent (a log line says
+why); NFD file names are sent in NFC and the robot name is cut to the website's rules. The website side also runs this module for real against
+its views: `apps/world/tests/test_robot_sync.py::RealRobotModuleTests` (Django, `--ds=xw_test_settings`).
+
+Live: launch with `xparo_urdf:=<file>` against a local server and watch for one line per result,
+e.g. `[xparo urdf] Robot model my_bot synced (5 files sent, 0 unchanged, version 1)`; restart and
+it offers once and says `... is up to date on the website.` (no file sent, no new version); a
+reconnect within the same run sends nothing (`... is unchanged since it was last sent.`); touch a mesh
+and within 10 s only that mesh is sent. Delete the model on its Avatar page: the next start says
+`... was not sent: ... deleted on its page ... Asked again every 6 minutes.`; after `Turn sync back on`
+the same run sends it again within 6 minutes (a run that had nothing to send since the delete: at its
+hourly check, or at once on the next start). The last acknowledged hash is kept in `<xparo folder>/<project_id>/urdf_sync.json`.
 
 ## Auth: project secret vs. per-robot credential
 

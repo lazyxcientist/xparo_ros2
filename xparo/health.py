@@ -182,6 +182,9 @@ def self_statuses(connection, rosbag, task, disk_percent):
         if rosbag.get('alive'):
             label = {'writing': 'recording', 'paused': 'session open, paused', 'closed': 'not recording'}
             statuses.append(('rosbag recorder', 'ok', label.get(rosbag.get('state'), f"state {rosbag.get('state')}")))
+        elif rosbag.get('starting'):
+            # launched beside this node and not up yet (boot): not an error until the start grace is over
+            statuses.append(('rosbag recorder', 'ok', 'waiting for the recorder to start'))
         elif rosbag.get('owns_launch_process'):
             statuses.append(('rosbag recorder', 'error',
                              'recorder unreachable -- launched with record_bags:=true but its services are gone'))

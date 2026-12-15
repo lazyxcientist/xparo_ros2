@@ -2,12 +2,13 @@ import os
 import re
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo
 from launch.conditions import IfCondition
 from launch_ros.actions import Node
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch_ros.parameter_descriptions import ParameterValue
+from launch.substitutions import EnvironmentVariable, LaunchConfiguration, PythonExpression
 
-from xparo.rosbag_control import load_rosbag_config
+from xparo.rosbag_control import load_rosbag_config, RECORDER_SERVICES_AVAILABLE, RECORDER_SERVICES_MISSING
 
 ROS_DISTRO = os.environ.get("ROS_DISTRO", "").lower()
 
@@ -84,7 +85,9 @@ def generate_launch_description():
 
 
     xparo_project_id =                  LaunchConfiguration('xparo_project_id',                     default="")
-    xparo_secret_key =                  LaunchConfiguration('xparo_secret_key',                     default="")
+    # XPARO_SECRET_KEY (environment) when xparo_secret_key:= isn't given: keeps the key off the command line,
+    # where `ps` and the shell history show it (the node gets its parameters through a launch_params file)
+    xparo_secret_key =                  LaunchConfiguration('xparo_secret_key',                     default=EnvironmentVariable('XPARO_SECRET_KEY', default_value=''))
     xparo_connection_type =             LaunchConfiguration('xparo_connection_type',                default="websocket")
     # "production" (xparo.in) or "local" (127.0.0.1:8000, for developing
     # against a local Django server) -- see transports/django_ws.py's
@@ -144,6 +147,11 @@ def generate_launch_description():
     # Ads Center: "native" (xparo's own always-on-top player), "xpshell"
     # (XP-shell's Kivy player over ROS 2) or "off". See xparo/ads/backends/.
     xparo_ads_display =                 LaunchConfiguration('xparo_ads_display',                     default="native")
+    # The robot model on the website: a .urdf / .xacro path,
+    # package://pkg/path, or "auto" (/robot_description). "" = off. See
+    # xparo/urdf_sync.py.
+    xparo_urdf =                        LaunchConfiguration('xparo_urdf',                            default="")
+    xparo_urdf_args =                   LaunchConfiguration('xparo_urdf_args',                       default="")
 
 
     ####################################
@@ -172,6 +180,8 @@ def generate_launch_description():
             DeclareLaunchArgument('xparo_transport',                    default_value=xparo_transport,                  description='"django_ws" or "tethered_tcp"'),
             DeclareLaunchArgument('tethered_channels_config_path',      default_value=tethered_channels_config_path,    description='path to a tethered_channels.yaml, only used when xparo_transport=="tethered_tcp"'),
             DeclareLaunchArgument('xparo_ads_display',                  default_value=xparo_ads_display,                description='who shows Ads Center ads: "native" (xparo\'s own player), "xpshell" (XP-shell over ROS 2) or "off"'),
+            DeclareLaunchArgument('xparo_urdf',                         default_value=xparo_urdf,                       description='your robot model, sent to the project when new or changed: a .urdf / .xacro path, package://pkg/path, or "auto" (/robot_description); empty = off'),
+            DeclareLaunchArgument('xparo_urdf_args',                    default_value=xparo_urdf_args,                  description='xacro arguments for xparo_urdf: "name:=value ..."'),
 
 
 
@@ -198,7 +208,11 @@ def generate_launch_description():
                             'BAG_DIR':                               bag_dir,
                             'xparo_transport':                      xparo_transport,
                             'tethered_channels_config_path':        tethered_channels_config_path,
-                            'xparo_ads_display':                    xparo_ads_display,
+                            # value_type=str: launch YAML-parses values, so a plain `off` arrived as the
+                            # bool False and the node crash-looped on the parameter type (every distro)
+                            'xparo_ads_display':                    ParameterValue(xparo_ads_display, value_type=str),
+                            'xparo_urdf':                           xparo_urdf,
+                            'xparo_urdf_args':                      xparo_urdf_args,
 
                             }],
                 output='screen',
@@ -245,8 +259,13 @@ def generate_launch_description():
             # Substitution (a LaunchConfiguration, possibly CLI-overridden)
             # so it's resolved once, up front, and concatenated in as a
             # plain string alongside the still-literal $(date ...) part.
+            # Not on Foxy, Humble or Kilted: xparo could not drive the recorder
+            # there (no recorder services), so it would sit paused forever.
+            *([] if RECORDER_SERVICES_AVAILABLE else [
+                LogInfo(condition=IfCondition(record_bags),
+                        msg=RECORDER_SERVICES_MISSING + ' record_bags:=true starts no recorder on this ROS 2.')]),
             ExecuteProcess(
-                condition=IfCondition(record_bags),
+                condition=IfCondition(record_bags if RECORDER_SERVICES_AVAILABLE else 'false'),
                 cmd=['bash', '-c', [
                     # Reads whatever topic-selection config was last
                     # synced from the dashboard, from the *default*

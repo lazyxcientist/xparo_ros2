@@ -9,7 +9,10 @@ DiagnosticArray/DiagnosticStatus message, not a mock.
 import time
 from unittest.mock import MagicMock
 
-from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
+import pytest
+
+pytest.importorskip("diagnostic_msgs", reason="needs ROS 2")  # no-ROS machines
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus  # noqa: E402
 
 from xparo.diagnostics_aggregator import DiagnosticsAggregator, STALE_TIMEOUT_SEC
 
@@ -85,7 +88,7 @@ class TestSnapshotFromRealDiagnosticMessages:
         node = FakeNode()
         aggregator = DiagnosticsAggregator(node)
         _, _, callback, _ = node.subscriptions[0]
-        callback(DiagnosticArray(status=[_status('weird', 99)]))
+        callback(DiagnosticArray(status=[_status('weird', bytes([99]))]))  # level is a byte on every distro (Humble refuses an int)
         assert aggregator.snapshot()["components"]["weird"]["level"] == "error"
 
 

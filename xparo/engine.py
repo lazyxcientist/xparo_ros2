@@ -142,6 +142,10 @@ class Engine():
         # with the xparo_ads_display launch argument). None = this robot
         # shows no ads, and ads_schedule messages are ignored.
         self.ad_manager = None
+        # urdf_sync.UrdfSync -- set up by setup_urdf_sync() (xparo_ros.py
+        # calls it with the xparo_urdf launch argument). None = this robot
+        # never sends its robot model (the default: no silent pickup).
+        self.urdf_sync = None
         # Phase 13 -- XML tags sync_bt_inline_nodes most recently
         # registered, so a resync can unregister exactly those before
         # re-registering the current file set (load_plugins/register_plugins
@@ -515,6 +519,7 @@ class Engine():
         rosbag = None if rosbag_control is None else {
             "alive": rosbag_control.recorder_alive, "state": rosbag_control.state,
             "owns_launch_process": getattr(rosbag_control, 'owns_launch_process', True),
+            "starting": getattr(rosbag_control, 'starting', False),
         }
         try:
             disk_percent = psutil.disk_usage('/').percent
@@ -2443,6 +2448,10 @@ class Engine():
         self._health_full_report_due = True
         if self.ad_manager is not None:
             self.ad_manager.on_connected()
+        # The robot model (xparo_urdf): checked 0-60 s after every connect,
+        # sent only when it is new or changed.
+        if self.urdf_sync is not None:
+            self.urdf_sync.kick()
 
     def setup_ads(self, display="off", node=None):
         """Start showing this robot's Ads Center ads. display is the
@@ -2456,6 +2465,42 @@ class Engine():
                                     base_url=lambda: getattr(self.transport, 'website_base_url', None))
         self.ad_manager.start()
         return self.ad_manager
+
+    def setup_urdf_sync(self, source="", args="", node=None):
+        """Send this robot's URDF (and the meshes it names) to the project
+        when it is new or changed -- see urdf_sync.py's module docstring.
+        source is the xparo_urdf launch argument: a .urdf / .xacro path,
+        package://pkg/path, or "auto" (/robot_description -- needs
+        `node`); "" (the default) sends nothing. args is xparo_urdf_args.
+        Call before connect() so the first connection kicks it."""
+        self.urdf_sync = None
+        if not str(source or "").strip():
+            return None
+        if self.transport.__class__.__name__ == "TetheredTcpTransport":
+            print("[xparo urdf] xparo_urdf is set, but the tethered link has no website to send the robot model to.")
+            return None
+        from .urdf_sync import AUTO, UrdfSync
+        self.urdf_sync = UrdfSync(
+            source, args, os.path.join(self.tmp_folder, "xparo", self.project_id),
+            base_url=lambda: getattr(self.transport, 'website_base_url', None),
+            auth=self._urdf_sync_auth)
+        if str(source).strip() == AUTO and node is not None:
+            self.urdf_sync.subscribe(node)
+        self.urdf_sync.start()
+        return self.urdf_sync
+
+    def _urdf_sync_auth(self):
+        """The Authorization header value for the robot-model endpoints:
+        this robot's own credential, else the upload token the website
+        sent (REST_API_TOKEN), else None (not signed in yet). Never logged."""
+        credential = self._load_persisted_credential()
+        if credential:
+            return f"RobotToken {credential}"
+        orchestrator = getattr(self.local_database, 'orchestrator', None)
+        token = str(getattr(orchestrator, 'API_TOKEN', '') or '').strip()
+        if token:
+            return f"Token {token}"
+        return None
 
     ##################################
     ###### function override #########

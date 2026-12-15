@@ -294,7 +294,10 @@ class XP_Database():
                 return_dict['locations']['latitude'] = location_data.get('lat')
                 return_dict['locations']['longitude'] = location_data.get('lon')
                 return_dict['public_ip'] = location_data.get('query')
-            except requests.RequestException:
+            except Exception:  # noqa: BLE001 -- the location is optional; the robot's info is still sent
+                # e.g. a reply that isn't JSON (a captive portal's page): requests < 2.27 (Ubuntu 20.04 / 22.04,
+                # so ROS 2 Foxy / Humble) raises the plain json error, not a RequestException, and the robot's
+                # info was never sent (XA1 matrix); or JSON that isn't an object ([] -> AttributeError).
                 pass
 
         # Compile 'data' field with peripherals

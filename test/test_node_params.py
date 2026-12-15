@@ -48,7 +48,8 @@ def test_the_secret_never_appears_on_parameter_events(monkeypatch):
 
     monkeypatch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
     context = rclpy.Context()
-    rclpy.init(context=context, domain_id=177)
+    monkeypatch.setenv("ROS_DOMAIN_ID", "177")  # not init(domain_id=): Foxy's rclpy has no such argument
+    rclpy.init(context=context)
     executor = SingleThreadedExecutor(context=context)
     seen = []
     try:

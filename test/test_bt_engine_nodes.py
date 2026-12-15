@@ -9,6 +9,8 @@ from unittest.mock import MagicMock
 import pytest
 from py_trees import common
 
+pytest.importorskip("rcl_interfaces", reason="ParamSet builds ROS 2 parameter messages")  # no-ROS machines
+
 from xparo.bt_engine.nodes.check_battery_level import CheckBatteryLevelNode
 from xparo.bt_engine.nodes.dock_robot import DockRobotNode
 from xparo.bt_engine.nodes.load_next_delivery import LoadNextDeliveryNode

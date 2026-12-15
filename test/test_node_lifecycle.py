@@ -114,7 +114,7 @@ def test_every_run_task_rejection_answers_and_is_one_error_on_rosout(xparo_ros, 
     assert [p["outcome"] for p in published] == ["invalid_request"]
     errors = [c[0][0] for c in node.logger.error.call_args_list]
     assert len(errors) == 1 and errors[0].startswith("/xparo/run_task rejected: ")
-    node.logger.warn.assert_not_called()
+    node.logger.warning.assert_not_called()
 
 
 def _node_with_tasks(xparo_ros, tmp_path, tasks):
@@ -141,7 +141,7 @@ def test_an_unknown_task_is_a_rejection_on_rosout_not_a_failed_task(xparo_ros, t
     assert [p["outcome"] for p in published] == ["unknown_task"]
     errors = [c[0][0] for c in node.logger.error.call_args_list]
     assert len(errors) == 1 and errors[0].startswith("/xparo/run_task rejected: Task 'does-not-exist'")
-    node.logger.warn.assert_not_called()
+    node.logger.warning.assert_not_called()
     assert node.xparo_engine._last_task_outcome is None
 
 
@@ -169,6 +169,6 @@ def test_a_busy_answer_names_the_task_and_the_dashboard_cancel(xparo_ros, tmp_pa
     assert "cancel it first" not in published[0]["error"]
     infos = [c[0][0] for c in node.logger.info.call_args_list]
     assert infos == ["Task 'Ravi deliver' not started: it is already running on this robot (busy)"]
-    node.logger.warn.assert_not_called()
+    node.logger.warning.assert_not_called()
     node.logger.error.assert_not_called()
     assert node.xparo_engine._last_task_outcome is None

@@ -22,6 +22,7 @@ LAUNCH_FILE = os.path.normpath(os.path.join(HERE, '..', 'launch', 'xparo_launch.
 
 
 def _load_xparo_launch_module():
+    pytest.importorskip("launch_ros")  # the launch file needs ROS 2
     spec = importlib.util.spec_from_file_location('xparo_launch_under_test', LAUNCH_FILE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

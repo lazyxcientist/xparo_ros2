@@ -91,7 +91,7 @@ def _process_is_gone(pid, wait_sec=3.0):
             with open(f"/proc/{pid}/stat") as f:
                 if f.read().split(")")[-1].split()[0] == "Z":
                     return True
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):  # gone between open() and read() (seen once, XA1 host run)
             return True
         time.sleep(0.05)
     return False

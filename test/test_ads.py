@@ -461,7 +461,7 @@ class TestProofOfPlay:
 
 
 def test_jpeg_bytes_shrinks_to_the_proof_size():
-    from PIL import Image
+    Image = pytest.importorskip("PIL.Image")  # Pillow is optional (ad screenshots); not in a bare pip install
     from xparo.ads.capture import MAX_WIDTH, jpeg_bytes
     data = jpeg_bytes(Image.new("RGB", (1920, 1080), (200, 30, 30)))
     image = Image.open(io.BytesIO(data))

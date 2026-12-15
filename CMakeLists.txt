@@ -16,12 +16,18 @@ target_include_directories(xparo_c PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_compile_features(xparo_c PUBLIC c_std_99 cxx_std_17)  # Require C99 and C++17
-ament_target_dependencies(
-  xparo_c
-  "rclcpp"
-  "rclpy"
-  "std_msgs"
-)
+if(COMMAND ament_target_dependencies)
+  ament_target_dependencies(
+    xparo_c
+    "rclcpp"
+    "rclpy"
+    "std_msgs"
+  )
+else()
+  # ROS 2 Rolling and Lyrical removed ament_target_dependencies (the build stopped here); link the
+  # exported targets instead
+  target_link_libraries(xparo_c PUBLIC rclcpp::rclcpp ${std_msgs_TARGETS})
+endif()
 
 install(TARGETS xparo_c
   DESTINATION lib/${PROJECT_NAME})

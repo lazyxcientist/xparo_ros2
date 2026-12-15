@@ -5,6 +5,11 @@ importable alongside them.
 """
 
 
+import os
+
+import pytest
+
+
 def test_engine_and_database_import_cleanly():
     from xparo.database import XP_Database  # noqa: F401
     from xparo.engine import Engine  # noqa: F401
@@ -12,7 +17,9 @@ def test_engine_and_database_import_cleanly():
 
 
 def test_rclpy_is_still_importable_alongside_xparo():
-    import rclpy  # noqa: F401
+    if not os.environ.get("ROS_DISTRO"):
+        pytest.skip("needs ROS 2 (a pip install of the core has none)")
+    import rclpy  # noqa: F401 -- with ROS 2 sourced, a broken rclpy must fail here, not skip
 
 
 def test_get_device_uuid_is_deterministic():

@@ -1,0 +1,35 @@
+# The pure-Python core of the xparo package, for machines WITHOUT ROS 2:
+#     python3 -m venv ~/xparo-venv && . ~/xparo-venv/bin/activate
+#     pip install git+https://github.com/lazyxcientist/xparo_ros2.git
+#     read -rsp 'Secret key: ' XPARO_SECRET_KEY; echo; export XPARO_SECRET_KEY
+#     xparo-robot --project-id <your-project-id>
+# The secret key is needed only on the first start; the robot then uses its own saved credential. Keep the venv:
+# that credential and the robot's data are kept inside it (never `sudo pip`). The examples aren't installed.
+# On a ROS 2 robot nothing changes: colcon builds this folder from package.xml / CMakeLists.txt (ament_cmake) and
+# never reads this file; the ROS 2 node is still `ros2 launch xparo xparo_launch.py ...` (README.md).
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xparo"
+version = "0.0.0"
+description = "Connect a robot or computer to XPARO (xparo.in); the ROS 2 node's core, usable without ROS 2"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+    "websocket-client",
+    "psutil",
+    "PyYAML",
+    "requests",
+    "py_trees; python_version >= '3.9'",
+    # py_trees 2.5+ is written for Python 3.9+ but doesn't say so: pip installs it on 3.8 and `import py_trees`
+    # fails (TypeError: 'type' object is not subscriptable). 2.2.3 is the newest that works there.
+    "py_trees<2.5; python_version < '3.9'",
+]
+
+[project.scripts]
+xparo-robot = "xparo.standalone:main"
+
+[tool.setuptools.packages.find]
+include = ["xparo", "xparo.*"]

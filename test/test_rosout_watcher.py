@@ -9,12 +9,16 @@ Every captured line is one occurrence in the shared ProblemTracker -- a
 repeat raises the count of one problem instead of being dropped (it used
 to be reported only the first time per boot) or repeated as a new line.
 """
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from rcl_interfaces.msg import Log
+import pytest
+
+pytest.importorskip("rcl_interfaces", reason="needs ROS 2")  # no-ROS machines
+from rcl_interfaces.msg import Log  # noqa: E402
 
 from xparo.health import ProblemTracker
-from xparo.rosout_watcher import RosoutWatcher
+from xparo.rosout_watcher import RosoutWatcher, level_value
 
 
 class FakeNode:
@@ -27,7 +31,8 @@ class FakeNode:
 
 
 def _log(name, msg, level):
-    return Log(name=name, msg=msg, level=level)
+    # msg.level is an int on every distro; the Log.* constants are bytes on Humble / Foxy
+    return Log(name=name, msg=msg, level=level_value(level))
 
 
 def _watcher():
@@ -77,3 +82,14 @@ def test_the_same_message_from_a_different_logger_is_a_different_problem():
     watcher._on_log(_log('node_a', 'same text', Log.ERROR))
     watcher._on_log(_log('node_b', 'same text', Log.ERROR))
     assert len(tracker.entries()) == 2
+
+
+def test_a_real_rosout_message_works_whatever_type_the_constants_have():
+    """XA1 2026-12-12: on ROS 2 Humble Log.ERROR is b'(' while msg.level is an int, so
+    `msg.level < Log.ERROR` raised TypeError on every /rosout message."""
+    assert level_value(b'(') == 40 == level_value(40)
+    assert level_value(Log.ERROR) == 40 and level_value(Log.FATAL) == 50
+    watcher, tracker = _watcher()
+    watcher._on_log(SimpleNamespace(name='driver', msg='int level as delivered', level=40))
+    watcher._on_log(SimpleNamespace(name='driver', msg='just info', level=20))
+    assert [(e['message'], e['level']) for e in tracker.entries()] == [('int level as delivered', 'error')]

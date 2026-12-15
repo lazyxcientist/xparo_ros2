@@ -4,6 +4,7 @@ what blackbox_manager.py now uploads instead of a hardcoded 'data': '{}'
 """
 import os
 import subprocess
+from unittest.mock import patch
 
 import pytest
 
@@ -110,8 +111,7 @@ class TestBuildSensorData:
         bag_file = bag_dir / "orphan_bag_0.mcap"
         bag_file.write_bytes(b"")  # SIGKILL-truncated, exactly like a real force-exit
 
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(subprocess, "run", MagicMockThatNeverCreatesAFile())
+        with patch.object(subprocess, "run", MagicMockThatNeverCreatesAFile()):  # not pytest.MonkeyPatch: pytest < 6.2 (Foxy)
             result = build_sensor_data(str(bag_file))
 
         assert result == {"metadata_status": "unavailable"}
@@ -127,8 +127,7 @@ class TestBuildSensorData:
             (bag_dir / "metadata.yaml").write_text(REAL_METADATA_YAML)
             return subprocess.CompletedProcess(cmd, 0)
 
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(subprocess, "run", fake_run)
+        with patch.object(subprocess, "run", fake_run):  # not pytest.MonkeyPatch: pytest < 6.2 (Foxy)
             result = build_sensor_data(str(bag_file))
 
         assert result["metadata_status"] == "reindexed"
@@ -146,8 +145,7 @@ class TestTryReindex:
         bag_dir.mkdir()
         (bag_dir / "metadata.yaml").write_text(REAL_METADATA_YAML)
 
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(subprocess, "run", MagicMockThatNeverCreatesAFile())
+        with patch.object(subprocess, "run", MagicMockThatNeverCreatesAFile()):  # not pytest.MonkeyPatch: pytest < 6.2 (Foxy)
             assert try_reindex(str(bag_dir)) is True
 
     def test_a_missing_ros2_binary_never_raises(self, tmp_path):
@@ -157,8 +155,7 @@ class TestTryReindex:
         def raise_not_found(cmd, **kwargs):
             raise FileNotFoundError("ros2 not found")
 
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(subprocess, "run", raise_not_found)
+        with patch.object(subprocess, "run", raise_not_found):  # not pytest.MonkeyPatch: pytest < 6.2 (Foxy)
             assert try_reindex(str(bag_dir)) is False
 
 

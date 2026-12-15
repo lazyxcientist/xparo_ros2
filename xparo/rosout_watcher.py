@@ -18,11 +18,20 @@ restart) while "Watch Live" printed every repeat as a new line.
 """
 from rcl_interfaces.msg import Log
 
-ERROR_LEVEL_THRESHOLD = Log.ERROR  # WARN(30) is deliberately excluded -- "error log" means actionable, not noisy.
+
+def level_value(level):
+    """Log's level constants are bytes on ROS 2 Humble and Foxy (Log.ERROR ==
+    b'(') but ints on Jazzy and newer, while msg.level is an int everywhere:
+    comparing the two raised TypeError on every /rosout message on Humble."""
+    return level[0] if isinstance(level, (bytes, bytearray)) else int(level)
+
+
+ERROR_LEVEL_THRESHOLD = level_value(Log.ERROR)  # WARN(30) is deliberately excluded -- "error log" means actionable, not noisy.
+FATAL_LEVEL = level_value(Log.FATAL)
 
 
 def _level_name(level):
-    return 'fatal' if level >= Log.FATAL else 'error'
+    return 'fatal' if level_value(level) >= FATAL_LEVEL else 'error'
 
 
 class RosoutWatcher:
@@ -36,6 +45,6 @@ class RosoutWatcher:
         self._subscription = node.create_subscription(Log, '/rosout', self._on_log, 50)
 
     def _on_log(self, msg):
-        if msg.level < ERROR_LEVEL_THRESHOLD:
+        if level_value(msg.level) < ERROR_LEVEL_THRESHOLD:
             return
         self.tracker.record_log(msg.name, _level_name(msg.level), msg.msg)

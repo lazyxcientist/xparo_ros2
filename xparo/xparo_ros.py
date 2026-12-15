@@ -13,8 +13,11 @@ import sys
 # stuck for tens of seconds despite the node having already connected
 # successfully. Reconfiguring here, once, at the real process entry point,
 # fixes it process-wide regardless of which module the print() is in.
-sys.stdout.reconfigure(line_buffering=True)
-sys.stderr.reconfigure(line_buffering=True)
+for _stream in (sys.stdout, sys.stderr):
+    # not every stdout is a TextIOWrapper: pytest < 5 (Ubuntu 20.04's python3-pytest, so ROS 2 Foxy) swaps in one
+    # without reconfigure(), and importing this module failed there (XA1 matrix)
+    if hasattr(_stream, 'reconfigure'):
+        _stream.reconfigure(line_buffering=True)
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -30,7 +33,7 @@ from datetime import datetime
 
 from xparo.engine import Engine
 from xparo.task_call import TaskCallOffer
-from xparo.rosbag_control import RosbagControl, load_rosbag_config
+from xparo.rosbag_control import RosbagControl, load_rosbag_config, RECORDER_SERVICES_AVAILABLE, RECORDER_SERVICES_MISSING
 from xparo.diagnostics_aggregator import DiagnosticsAggregator
 from xparo.rosout_watcher import RosoutWatcher
 from xparo.health import ProblemTracker
@@ -121,6 +124,14 @@ class Xparo(Node):
         self.xparo_ads_display = declare_launch_parameter(
             self, "xparo_ads_display", xparo_config.get("xparo_ads_display", "native")
         )
+        # The robot model on the website: a .urdf / .xacro path,
+        # package://pkg/path, or "auto" (/robot_description). Sent when it
+        # is new or changed, only when set ("" = off). See urdf_sync.py.
+        self.xparo_urdf = declare_launch_parameter(self, "xparo_urdf", xparo_config.get("xparo_urdf", ""))
+        # xacro arguments for xparo_urdf: 'name:=value ...'
+        self.xparo_urdf_args = declare_launch_parameter(
+            self, "xparo_urdf_args", xparo_config.get("xparo_urdf_args", "")
+        )
 
 
         self.ask_question = self.create_subscription(String, '/xparo/ask', self.ask_question_fun, 10)
@@ -199,12 +210,19 @@ class Xparo(Node):
         # sequence immediately and can't wait for Engine's own
         # post-construction sync the way BT plugin config does.
         rosbag_config = load_rosbag_config(self.xparo_custom_behaviors_folder_path)
-        self.rosbag_control = RosbagControl(
-            self, self.BAG_DIR,
-            start_mode=rosbag_config['start_mode'],
-            start_delay_seconds=rosbag_config['start_delay_seconds'],
-            owns_launch_process=self.record_bags,
-        )
+        if RECORDER_SERVICES_AVAILABLE:
+            self.rosbag_control = RosbagControl(
+                self, self.BAG_DIR,
+                start_mode=rosbag_config['start_mode'],
+                start_delay_seconds=rosbag_config['start_delay_seconds'],
+                owns_launch_process=self.record_bags,
+            )
+        else:
+            # Foxy, Humble and Kilted: no recorder services to
+            # drive -- the node runs without recording control, the same
+            # way a standalone Engine does (rosbag_control=None).
+            self.rosbag_control = None
+            self.get_logger().warning(RECORDER_SERVICES_MISSING)
 
         # Same ownership pattern as rosbag_control just above -- needs a
         # real Node to subscribe to /diagnostics on, so it's built here,
@@ -266,6 +284,8 @@ class Xparo(Node):
         self.xparo_engine.sync_custom_node_files()
         # Before connect(), so the first connection asks for the ad schedule.
         self.xparo_engine.setup_ads(self.xparo_ads_display, node=self)
+        # Before connect(), so the first connection checks the robot model.
+        self.xparo_engine.setup_urdf_sync(self.xparo_urdf, self.xparo_urdf_args, node=self)
         self.xparo_engine.connect()
         self.create_timer(SELF_DIAGNOSTICS_PERIOD_SEC, self._publish_self_diagnostics)
         self.create_timer(HEALTH_FLUSH_SEC, self.xparo_engine.flush_health)
@@ -279,7 +299,7 @@ class Xparo(Node):
         try:
             statuses = self.xparo_engine.self_health_statuses()
         except Exception as e:
-            self.get_logger().warn(f"couldn't build xparo's own diagnostics: {e}")
+            self.get_logger().warning(f"couldn't build xparo's own diagnostics: {e}")
             return
         msg = DiagnosticArray()
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -326,7 +346,7 @@ class Xparo(Node):
             why = info.get("explanation") or info.get("error") or info.get("outcome") or "failed"
             if info.get("error") and info["error"] not in why:
                 why = f"{why} {info['error']}"  # e.g. which node is invalid, not just "it has errors"
-            self.get_logger().warn(f"Task '{title}' FAILED ({info.get('outcome') or 'failed'}, {run}): {why}")
+            self.get_logger().warning(f"Task '{title}' FAILED ({info.get('outcome') or 'failed'}, {run}): {why}")
         out = String()
         out.data = json.dumps(info, default=str)
         self.task_result_pub.publish(out)
@@ -424,7 +444,7 @@ class Xparo(Node):
         if handled is None:
             self.get_logger().error('/xparo/task_call_confirm expects "call" or "cancel"')
         elif not handled:
-            self.get_logger().warn("No AI task call is waiting for an answer")
+            self.get_logger().warning("No AI task call is waiting for an answer")
 
     def _publish_task_call(self, info):
         out = String()
@@ -499,7 +519,7 @@ def main(args=None):
         # offline right away instead of after the heartbeat timeout.
         xparo.xparo_engine.transport.close()
     except Exception as e:
-        xparo.get_logger().warn(f"Couldn't close the dashboard connection cleanly: {e}")
+        xparo.get_logger().warning(f"Couldn't close the dashboard connection cleanly: {e}")
     try:
         xparo.destroy_node()
     except Exception:
@@ -512,7 +532,19 @@ def main(args=None):
         # everything it loaded is replaced by the freshly built version.
         sys.stdout.flush()
         sys.stderr.flush()
-        os.execv(sys.executable, [sys.executable] + list(sys.orig_argv[1:]))
+        os.execv(sys.executable, restart_command())
+
+
+def restart_command():
+    """The command line main() re-executes for an in-place restart (OTA). sys.orig_argv is Python 3.10+;
+    ROS 2 Foxy (Ubuntu 20.04) runs 3.8, where the restart raised AttributeError instead (XA1 matrix)."""
+    orig_argv = getattr(sys, 'orig_argv', None)
+    if orig_argv:
+        return [sys.executable] + list(orig_argv[1:])
+    main_spec = getattr(sys.modules.get('__main__'), '__spec__', None)
+    if main_spec is not None and main_spec.name not in (None, '__main__'):
+        return [sys.executable, '-m', main_spec.name] + sys.argv[1:]  # started with `python3 -m xparo.xparo_ros`
+    return [sys.executable] + sys.argv
 
 
 if __name__ == '__main__':

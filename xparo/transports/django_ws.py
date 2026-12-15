@@ -71,6 +71,16 @@ class Xparo_socket(websocket.WebSocketApp):
         super(Xparo_socket, self).__init__(*args, **kwargs)
 
 
+def _ws_handler(method):
+    """A plain function around a bound method, for WebSocketApp's callbacks. websocket-client < 0.58 (Ubuntu
+    20.04's python3-websocket 0.53, so ROS 2 Foxy) calls a bound method WITHOUT the WebSocketApp argument and a
+    plain function with it; newer versions always pass it. Every handler here takes it, so on Foxy each one
+    raised TypeError (swallowed by websocket-client) and the robot never connected (XA1 matrix)."""
+    def handler(ws, *args):
+        return method(ws, *args)
+    return handler
+
+
 class DjangoWsTransport(Transport):
     """connection_type: "websocket" (persistent, auto-reconnecting) |
     "rest" (poll-only, no websocket at all) | "hybrid" (websocket primary,
@@ -233,10 +243,10 @@ class DjangoWsTransport(Transport):
             self._opened = False
             self._refused = False
             self.ws = Xparo_socket(str(self.socket_full_url),
-                            on_message=self.on_message,
-                            on_error=self.on_ws_error,
-                            on_open=self.on_ws_open,
-                            on_close=self.on_ws_close,
+                            on_message=_ws_handler(self.on_message),
+                            on_error=_ws_handler(self.on_ws_error),
+                            on_open=_ws_handler(self.on_ws_open),
+                            on_close=_ws_handler(self.on_ws_close),
                             )
             self.ws.run_forever()
             if self._closed:
