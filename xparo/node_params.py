@@ -35,6 +35,20 @@ def declare_launch_parameter(node, name, default):
 declare_identity_parameter = declare_launch_parameter
 
 
+def declare_text_parameter(node, name, default):
+    """Like declare_launch_parameter, read as text (str). Dynamically typed, so a value
+    YAML-read as a bool or a number -- `ros2 run ... -p xparo_urdf:=off`, an
+    older launch file passing `use_sim_time:=true` without value_type=str --
+    arrives as its text ('False', 'True') instead of ending the node with
+    InvalidParameterTypeException. ROS 2 Foxy has no dynamic typing: there
+    such a value still has to be quoted."""
+    descriptor = _read_only(name)
+    if hasattr(descriptor, "dynamic_typing"):
+        descriptor.dynamic_typing = True
+    value = node.declare_parameter(name, "" if default is None else str(default), descriptor).value
+    return "" if value is None else str(value)
+
+
 def declare_secret_parameter(node, name, default):
     """Returns the value the launch supplied and declares the parameter as
     a read-only HIDDEN placeholder (ignore_override: the launch's value

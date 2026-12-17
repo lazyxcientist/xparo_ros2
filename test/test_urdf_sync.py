@@ -673,9 +673,12 @@ def test_the_launch_file_declares_and_passes_the_parameters(tmp_path, monkeypatc
     from launch_ros.actions import Node
     description = module.generate_launch_description()
     declared = {e.name: e for e in description.entities if isinstance(e, DeclareLaunchArgument)}
-    for name in ('xparo_urdf', 'xparo_urdf_args'):
+    from launch import LaunchContext
+    from launch.utilities import perform_substitutions
+    # /robot_description by default (WF1 phase 1); the default is a LaunchConfiguration, so it is evaluated
+    for name, default in (('xparo_urdf', 'auto'), ('xparo_urdf_args', '')):
         assert name in declared
-        assert ''.join(getattr(s, 'text', '') for s in declared[name].default_value) == ''   # off by default
+        assert perform_substitutions(LaunchContext(), declared[name].default_value) == default
     node = next(e for e in description.entities if isinstance(e, Node)
                 and getattr(e, 'node_executable', getattr(e, '_Node__node_executable', None)) == 'xparo_ros')  # Foxy: no property
     passed = set()
@@ -687,7 +690,7 @@ def test_the_launch_file_declares_and_passes_the_parameters(tmp_path, monkeypatc
 
 def test_the_node_reads_the_parameters_and_sets_up_before_connect():
     source = open(os.path.join(PKG, 'xparo', 'xparo_ros.py'), encoding='utf-8').read()
-    assert 'declare_launch_parameter(self, "xparo_urdf", xparo_config.get("xparo_urdf", ""))' in source
+    assert 'declare_text_parameter(self, "xparo_urdf", xparo_config.get("xparo_urdf", "auto"))' in source
     assert 'xparo_config.get("xparo_urdf_args", "")' in source
     assert source.index('setup_urdf_sync(') < source.index('self.xparo_engine.connect()')
     package = open(os.path.join(PKG, 'package.xml'), encoding='utf-8').read()

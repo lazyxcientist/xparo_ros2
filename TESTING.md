@@ -529,11 +529,21 @@ ros2 topic echo /bt_xparo_log
 
 ## Robot model sync (`xparo_urdf`)
 
-`xparo/urdf_sync.py` (module docstring = the full behaviour). Unit tests, no ROS daemon and no server:
+`xparo/urdf_sync.py` (module docstring = the full behaviour). `xparo_urdf` is `auto` by default: the URDF
+`robot_state_publisher` publishes on `/robot_description` (`xparo_robot_description_topic`); `off` / `false` /
+`none` / `0` / empty turn it off; a .urdf / .xacro path or `package://` still works. Unit tests, no ROS daemon
+and no server:
 
 ```bash
 pytest -c ros_packages/pytest.ini ros_packages/src/xparo/test/test_urdf_sync.py
+pytest -c ros_packages/pytest.ini ros_packages/src/xparo/test/test_robot_description_default.py
 ```
+
+`test_robot_description_default.py` covers the default: the off words, one log line for a project that takes
+no robot models (404) and nothing else until the website has taken a model of the project, the answers handed
+to listeners, `hurry()`, the engine (off, tethered, the topic), the node's defaults and the launch values
+(`xparo_urdf:=off` arrives as the text `off`, `use_sim_time:=` as `xparo_sim`, never the node's own
+`use_sim_time`).
 
 They cover xacro expansion (the real `xacro` when installed), mesh resolution (`package://`,
 `$(find)`-style absolute paths mapped back to `package://`, other files under `xparo_meshes/`, a glTF
@@ -557,6 +567,36 @@ and within 10 s only that mesh is sent. Delete the model on its Avatar page: the
 `... was not sent: ... deleted on its page ... Asked again every 6 minutes.`; after `Turn sync back on`
 the same run sends it again within 6 minutes (a run that had nothing to send since the delete: at its
 hourly check, or at once on the next start). The last acknowledged hash is kept in `<xparo folder>/<project_id>/urdf_sync.json`.
+
+### Sim mode: XPARO World as the simulator
+
+`xparo/sim_link.py` (module docstring = the full behaviour). Sim mode is on when `robot_state_publisher` runs
+with `use_sim_time:=true` (read through its parameter service) or with `use_sim_time:=true` on xparo's launch
+(passed as `xparo_sim`; the xparo node stays on wall time). The robot model is then offered at once, and the
+website's `world_url` (projects with XPARO World) is printed and opened once per launch with `&ros=1`
+(`&task=` from `xparo_task`). Unit tests (a fake graph and a fake opener; the ROS adapter against real rclpy
+nodes on a domain of their own; no browser is ever opened):
+
+```bash
+pytest -c ros_packages/pytest.ini ros_packages/src/xparo/test/test_sim_link.py
+```
+
+Live, against a local server whose robot-sync answers carry `world_url`, with robot_state_publisher on sim time
+(README, "Test in XPARO World": `tb4_simulation_launch.py use_simulator:=False`, or the `ros2 run robot_state_publisher` command under "Without Nav2's simulation launch") and `ros2 launch xparo xparo_launch.py ... xparo_environment:=local`:
+`[xparo world] Sim mode: robot_state_publisher runs on sim time ...`, the model's `[xparo urdf] ... synced`
+line, then `[xparo world] XPARO World: <link>&ros=1 (opened in your browser; press Start there)`. Stop the node
+process (not the launch): the respawned node prints `... (opened earlier in this launch)` and opens nothing.
+With `PATH` starting at a folder holding a fake `xdg-open` that only logs its arguments, nothing opens on your
+desktop while you test this. Over SSH, without `DISPLAY` / `WAYLAND_DISPLAY`, as root, in a container or with
+`xparo_open_browser:=false` the link is only printed; a ticking `/clock` from another node (`ros2 topic pub
+/clock rosgraph_msgs/msg/Clock "{clock: {sec: 5}}" -r 20`) prints the "Gazebo is your simulator" message and
+opens nothing, while Gazebo's bridge without Gazebo (`ros2 run ros_gz_bridge parameter_bridge --ros-args -p
+config_file:=/opt/ros/jazzy/share/nav2_minimal_tb4_sim/configs/tb4_bridge.yaml`) only advertises `/clock`: one
+`... advertises /clock but sends nothing ... That is fine` line, and the link opens as usual; a project without
+XPARO World prints one 404 line and `Sim mode, but this project does not take robot models ...`. One install
+keeps one robot credential (`config/credential.json`, for one project): starting the same install against a
+second project and then the first again is refused (`robot_credential_required`) until the first project's
+Owner presses Reset robot sign-in, so keep that file aside when you switch projects to test.
 
 ## Auth: project secret vs. per-robot credential
 

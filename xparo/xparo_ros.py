@@ -39,7 +39,8 @@ from xparo.rosout_watcher import RosoutWatcher
 from xparo.health import ProblemTracker
 from xparo.engine import HEALTH_FLUSH_SEC
 from xparo.bt_engine import task_sync
-from xparo.node_params import declare_identity_parameter, declare_launch_parameter, declare_secret_parameter
+from xparo.node_params import declare_identity_parameter, declare_launch_parameter, declare_secret_parameter, declare_text_parameter
+from xparo.sim_link import keep_wall_time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 
 SELF_DIAGNOSTICS_PERIOD_SEC = 1.0
@@ -62,6 +63,11 @@ base_path_for_package = get_package_share_directory('xparo')
 class Xparo(Node):
     def __init__(self):
         super().__init__("xparo")
+        # The xparo node runs on wall time, always: its timers (diagnostics,
+        # health, rosbag control) would stop without /clock. A use_sim_time
+        # that reached it anyway (a parent launch's SetParameter) is put back
+        # and taken as sim mode below -- see sim_link.py.
+        sim_time_was_set = keep_wall_time(self, self.get_logger().info)
         ################################################
         ########## for production purpose only #########
         try:
@@ -124,14 +130,33 @@ class Xparo(Node):
         self.xparo_ads_display = declare_launch_parameter(
             self, "xparo_ads_display", xparo_config.get("xparo_ads_display", "native")
         )
-        # The robot model on the website: a .urdf / .xacro path,
-        # package://pkg/path, or "auto" (/robot_description). Sent when it
-        # is new or changed, only when set ("" = off). See urdf_sync.py.
-        self.xparo_urdf = declare_launch_parameter(self, "xparo_urdf", xparo_config.get("xparo_urdf", ""))
-        # xacro arguments for xparo_urdf: 'name:=value ...'
-        self.xparo_urdf_args = declare_launch_parameter(
+        # The robot model on the website: "auto" (the default) sends the URDF
+        # robot_state_publisher publishes on /robot_description when it is
+        # new or changed; "" / off / false / none / 0 = off. A .urdf / .xacro
+        # path or package://pkg/path still works. See urdf_sync.py.
+        self.xparo_urdf = declare_text_parameter(self, "xparo_urdf", xparo_config.get("xparo_urdf", "auto"))
+        # xacro arguments for an xparo_urdf .xacro path: 'name:=value ...'
+        self.xparo_urdf_args = declare_text_parameter(
             self, "xparo_urdf_args", xparo_config.get("xparo_urdf_args", "")
         )
+        # A namespaced robot's /<ns>/robot_description (`ros2 launch` has no
+        # remap for it).
+        self.xparo_robot_description_topic = declare_text_parameter(
+            self, "xparo_robot_description_topic",
+            xparo_config.get("xparo_robot_description_topic", "/robot_description"))
+        # Sim mode, XPARO World as the simulator (sim_link.py): "auto" (when
+        # robot_state_publisher runs on sim time), "true" or "false". The
+        # launch's use_sim_time:= arrives here, never as this node's own
+        # use_sim_time.
+        self.xparo_sim = declare_text_parameter(self, "xparo_sim", xparo_config.get("xparo_sim", "auto"))
+        if sim_time_was_set:
+            self.xparo_sim = "true"
+        # "auto": open the World link in a browser when there is a desktop;
+        # "false": only print it.
+        self.xparo_open_browser = declare_text_parameter(
+            self, "xparo_open_browser", xparo_config.get("xparo_open_browser", "auto"))
+        # Optional: the task the World page preselects.
+        self.xparo_task = declare_text_parameter(self, "xparo_task", xparo_config.get("xparo_task", ""))
 
 
         self.ask_question = self.create_subscription(String, '/xparo/ask', self.ask_question_fun, 10)
@@ -285,7 +310,11 @@ class Xparo(Node):
         # Before connect(), so the first connection asks for the ad schedule.
         self.xparo_engine.setup_ads(self.xparo_ads_display, node=self)
         # Before connect(), so the first connection checks the robot model.
-        self.xparo_engine.setup_urdf_sync(self.xparo_urdf, self.xparo_urdf_args, node=self)
+        self.xparo_engine.setup_urdf_sync(self.xparo_urdf, self.xparo_urdf_args, node=self,
+                                          topic=self.xparo_robot_description_topic)
+        # After the robot model (the World link comes with its answers).
+        self.xparo_engine.setup_sim_link(self.xparo_sim, self.xparo_open_browser, self.xparo_task, node=self,
+                                         topic=self.xparo_robot_description_topic)
         self.xparo_engine.connect()
         self.create_timer(SELF_DIAGNOSTICS_PERIOD_SEC, self._publish_self_diagnostics)
         self.create_timer(HEALTH_FLUSH_SEC, self.xparo_engine.flush_health)

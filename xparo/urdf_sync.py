@@ -1,10 +1,19 @@
 """The robot sends its own robot model (URDF + meshes) to its XPARO project.
 
 Launch parameters (xparo_ros.py, launch/xparo_launch.py, ~/xparo_config.json):
-    xparo_urdf       ''  (default: off -- nothing is ever read or sent)
-                     a file path to a .urdf / .xacro / .urdf.xacro, `package://pkg/path/robot.urdf.xacro`,
-                     or `auto` (the URDF robot_state_publisher publishes on /robot_description)
-    xparo_urdf_args  'name:=value ...' xacro arguments
+    xparo_urdf       `auto` (the default of the node and the launch): the URDF robot_state_publisher publishes
+                     on /robot_description (xparo_robot_description_topic). Nothing is read or sent while
+                     nobody publishes it.
+                     '' / off / false / none / 0: off -- nothing is ever read or sent (the only default of the
+                     no-ROS `xparo-robot --urdf`).
+                     Still taken, no longer documented: a file path to a .urdf / .xacro / .urdf.xacro, or
+                     `package://pkg/path/robot.urdf.xacro` (re-expanded within 10 s of every save).
+    xparo_urdf_args  'name:=value ...' xacro arguments (file paths only)
+
+Quiet by default: in auto mode a project that does not take robot models (the website answers 404) gets one
+log line per start and nothing else -- the lines about the model itself (a mesh left out, a broken URDF) are
+held until the website has taken a robot model of this project once, and the network-error lines are not
+printed before that. A file path (always set on purpose) logs everything, as before.
 
 What happens (Engine.setup_urdf_sync starts it before connect; Engine.send_initial_data kicks it on
 every connect, after a random 0-60 s so a fleet reconnecting at once does not arrive together):
@@ -99,6 +108,8 @@ RETRY_AFTER_MAX_S = 3600
 HTTP_TIMEOUT_S = 60
 STATE_FILE = 'urdf_sync.json'
 AUTO = 'auto'
+OFF_WORDS = frozenset({'', 'off', 'false', 'none', '0'})   # xparo_urdf values that mean off (any case)
+DEFAULT_TOPIC = '/robot_description'
 MESH_FOLDER = 'xparo_meshes'
 OFFER_URL = '/api/world/robot/urdf/offer'
 FILE_URL = '/api/world/robot/urdf/file'
@@ -223,13 +234,23 @@ class Packages:
         return (best[0], best[1]) if best else None
 
 
+def is_off(spec):
+    """True when the xparo_urdf value means off: '' or off / false / none / 0 in any case (a launch or
+    `ros2 run -p` value YAML-read as a bool arrives here as 'False')."""
+    return str(spec if spec is not None else '').strip().lower() in OFF_WORDS
+
+
+def is_auto(spec):
+    return str(spec if spec is not None else '').strip().lower() == AUTO
+
+
 def resolve_source(spec, packages):
     """The xparo_urdf value -> None (off), AUTO, or the absolute path of the URDF / xacro file."""
-    spec = (spec or '').strip()
-    if not spec:
+    if is_off(spec):
         return None
-    if spec == AUTO:
+    if is_auto(spec):
         return AUTO
+    spec = str(spec).strip()
     match = _PKG_RE.match(spec)
     if match:
         share = packages.share(match.group(1))
@@ -732,6 +753,14 @@ class UrdfSync:
         self._fingerprint = None
         self._description = None
         self._said = set()
+        # auto mode (the default) is quiet until the website has taken a robot model of this project: see the
+        # module docstring. _takes_models: None = not known yet, True = a 2xx offer answer (this run, or a model
+        # acknowledged in an earlier run: urdf_sync.json), False = 404.
+        self.quiet = is_auto(self.spec)
+        self._takes_models = None
+        self._held = {}           # key -> message, said once the website takes robot models
+        self._listeners = []      # fn(result, body): the website's answers (sim_link reads world_url)
+        self._prompt = False      # sim mode: no connect jitter (hurry())
         self.last_result = None
         self.sent_rounds = 0      # offers that led to an upload + commit (tests, the end-to-end check)
         # the hash the website acknowledged during THIS run: a new run offers once even when the saved state
@@ -752,6 +781,51 @@ class UrdfSync:
         if key not in self._said:
             self._said.add(key)
             self.log(message)
+
+    def _quiet_now(self):
+        """True while auto mode does not know yet that this project takes robot models."""
+        if not self.quiet or self._takes_models is True:
+            return False
+        if self._takes_models is None and self.load_state().get('avatar_id'):
+            self._takes_models = True         # a model of this robot was acknowledged in an earlier run
+            return False
+        return True
+
+    def say(self, key, message):
+        """log_once, except about the model itself while _quiet_now(): held until the website takes models."""
+        if self._quiet_now():
+            self._held.setdefault(key, message)
+        else:
+            self.log_once(key, message)
+
+    def _takes(self, takes):
+        """The website answered an offer: 2xx (takes robot models: the held lines are said) or 404 (dropped)."""
+        if self._takes_models is True and takes:
+            return
+        self._takes_models = takes
+        held, self._held = self._held, {}
+        if takes:
+            for key, message in held.items():
+                self.log_once(key, message)
+
+    # ---------------- answers (sim_link.SimLink reads world_url from them)
+    def add_listener(self, listener):
+        self._listeners.append(listener)
+
+    def _tell(self, result, body):
+        for listener in list(self._listeners):
+            try:
+                listener(result, body if isinstance(body, dict) else {})
+            except Exception:
+                pass
+
+    def hurry(self):
+        """Sim mode: the robot model is offered without the 0-60 s connect jitter (now, if a kick waits)."""
+        with self._lock:
+            self._prompt = True
+            if self._kick_at is not None:
+                self._kick_at = min(self._kick_at, self.clock())
+        self._wake.set()
 
     # ---------------- state
     @property
@@ -782,7 +856,7 @@ class UrdfSync:
         """The transport is connected: sync after 0-60 s (or now)."""
         with self._lock:
             self._connected = True
-            self._kick_at = self.clock() + (self.rng() * JITTER_S if jitter else 0.0)
+            self._kick_at = self.clock() + (self.rng() * JITTER_S if jitter and not self._prompt else 0.0)
         self._wake.set()
 
     def on_robot_description(self, text):
@@ -793,14 +867,15 @@ class UrdfSync:
                 self._triggers += 1
         self._wake.set()
 
-    def subscribe(self, node):
-        """auto mode: /robot_description (reliable + transient_local, like robot_state_publisher)."""
+    def subscribe(self, node, topic=DEFAULT_TOPIC):
+        """auto mode: /robot_description, or the xparo_robot_description_topic (a namespaced robot's
+        /<ns>/robot_description) -- reliable + transient_local, like robot_state_publisher."""
         from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
         from std_msgs.msg import String
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                          durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._subscription = node.create_subscription(
-            String, '/robot_description', lambda msg: self.on_robot_description(msg.data), qos)
+            String, str(topic or '').strip() or DEFAULT_TOPIC, lambda msg: self.on_robot_description(msg.data), qos)
         return self._subscription
 
     def _fingerprint_now(self):
@@ -917,18 +992,18 @@ class UrdfSync:
             self._watch = list(dict.fromkeys(([] if source == AUTO else self._watch)
                                              + [e.local for e in bundle.files.values() if e.local]))
         except UrdfSyncError as exc:
-            self.log_once(('error', str(exc)), str(exc))
+            self.say(('error', str(exc)), str(exc))
             raise _Stop('error')                  # tried again when the files change
         finally:
             self._fingerprint = self._fingerprint_now() if self._watch else None
         for message in bundle.left_out:
-            self.log_once(('left_out', message), f'Left out of the robot model: {message}')
+            self.say(('left_out', message), f'Left out of the robot model: {message}')
         return bundle
 
     def sync_once(self):
         bundle = self.build()
         for note in bundle.notes:
-            self.log_once(('note', note), note)
+            self.say(('note', note), note)
         state = self.load_state()
         bundle = self._without_refused_files(bundle, state)
         refused = state.get('refused') if isinstance(state.get('refused'), dict) else None
@@ -941,7 +1016,7 @@ class UrdfSync:
             return 'unchanged'
         size = offer_bytes(bundle)
         if size > OFFER_MAX_BYTES:            # the website would refuse it (413): tried again when the files change
-            self.log_once(('offer_size', bundle.hash), offer_too_large(bundle, size))
+            self.say(('offer_size', bundle.hash), offer_too_large(bundle, size))
             raise _Stop('error')
         # each mesh the website refuses is left out and the rest offered again (at most every file once)
         for _attempt in range(len(bundle.files)):
@@ -995,14 +1070,17 @@ class UrdfSync:
                             version=offer.body.get('version'), at=time.time(), drop=('refused',))
             self._acknowledged(bundle.hash)
             self.log_once(('same', bundle.hash), f'Robot model {bundle.name} is up to date on the website.')
+            self._tell('same', offer.body)
             return 'same'
         if status == 'paused':
             self.log_once(('paused', bundle.hash), f'Robot model {bundle.name} was not sent: '
                           f'{offer.body.get("message") or "sync is turned off for it on its page."} '
                           f'Asked again every {PAUSED_RECHECK_S // 60} minutes.')
+            self._tell('paused', offer.body)
             raise _Stop('paused', PAUSED_RECHECK_S)
         if status != 'upload' or not isinstance(offer.body.get('sync'), str):
             raise _Stop('error', self._fail_wait())
+        self._tell('upload', offer.body)
         sync = offer.body['sync']
         need = bundle.send_order(offer.body.get('need') or [])
         for path in need:
@@ -1019,6 +1097,7 @@ class UrdfSync:
         version = body.get('version')
         self.log(f'Robot model {bundle.name} synced ({len(need)} file{"s" if len(need) != 1 else ""} sent, '
                  f'{unchanged} unchanged' + (f', version {version}' if version is not None else '') + ').')
+        self._tell('applied', body)
         return 'applied'
 
     def _send_file(self, sync, path, entry):
@@ -1043,20 +1122,30 @@ class UrdfSync:
             raise
         except Exception as exc:     # requests' ConnectionError, Timeout, ... (never str(exc): no URLs logged)
             wait = self._fail_wait()
-            self.log(f'Could not reach the website to send the robot model ({type(exc).__name__}); '
-                     f'trying again in {wait} s.')
+            if not self._quiet_now():             # auto mode: the connection's own lines say it already
+                self.log(f'Could not reach the website to send the robot model ({type(exc).__name__}); '
+                         f'trying again in {wait} s.')
             raise _Stop('offline', wait)
         if answer is None:                        # no website address or credential yet
-            self.log_once('no_credential', 'Waiting for this robot to sign in before sending its robot model.')
+            self.say('no_credential', 'Waiting for this robot to sign in before sending its robot model.')
             raise _Stop('waiting', WATCH_S)
+        if answer.status == 404:
+            self._takes(False)
+            if self.quiet:
+                # the default (auto), on a project that does not take robot models: this one line per start
+                self.log_once('not_found', 'Robot model not sent: this project does not take robot models (the '
+                                           'website answered 404). Asked again in 24 hours; xparo_urdf:=off stops it.')
+            else:
+                self.log_once('not_found', 'The website did not take the robot model for this project (404). '
+                                           'Trying again in 24 hours.')
+            self._tell('not_found', None)
+            raise _Stop('not_found', NOT_FOUND_BACKOFF_S)
+        if 200 <= answer.status < 300 or answer.status in (400, 402, 403, 409, 413):
+            self._takes(True)                     # answers of the robot model endpoints (past the project's gate)
         if 200 <= answer.status < 300:
             return answer
         if answer.status in (429, 503):
             raise _Stop('busy', answer.retry_after or self._fail_wait())
-        if answer.status == 404:
-            self.log_once('not_found', 'The website did not take the robot model for this project (404). '
-                                       'Trying again in 24 hours.')
-            raise _Stop('not_found', NOT_FOUND_BACKOFF_S)
         if answer.code == 'paused':               # turned off on the model's page while this sync ran
             self.log_once(('paused', answer.message), f'The robot model was not sent: {answer.message} '
                                                       f'Asked again every {PAUSED_RECHECK_S // 60} minutes.')
@@ -1078,5 +1167,6 @@ class UrdfSync:
             self.log_once(('refused', answer.message), f'The robot model was not sent: {answer.message}')
             raise _Stop('refused', answer.retry_after or REFUSED_BACKOFF_S)
         wait = self._fail_wait()
-        self.log(f'The website answered HTTP {answer.status} to the robot model; trying again in {wait} s.')
+        if not self._quiet_now():
+            self.log(f'The website answered HTTP {answer.status} to the robot model; trying again in {wait} s.')
         raise _Stop('error', wait)

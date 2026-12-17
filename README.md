@@ -61,17 +61,89 @@ read -rsp 'Secret key: ' XPARO_SECRET_KEY; echo; export XPARO_SECRET_KEY
 (every new task starts there). Leave it out on robots that should only run
 production tasks.
 
-### Send your robot model (optional)
+### Your robot model
 
-Add `xparo_urdf:=<path to your .urdf or .xacro>` (or `package://your_pkg/urdf/robot.urdf.xacro`,
-or `xparo_urdf:=auto` when `robot_state_publisher` runs) and xparo sends the URDF and the meshes it
-names to your project. It sends it again only when the URDF, a file it includes or a mesh changes,
-and sends nothing while `xparo_urdf` is empty (the default). xacro arguments go in
-`xparo_urdf_args:="name:=value other:=value"` (a .xacro needs `sudo apt install ros-jazzy-xacro`).
-Only mesh files (.stl .obj .dae .glb .gltf .bin) are
-ever read besides the URDF itself. A mesh the website refuses is left out (the log names its path) and
-the rest is still sent; it is sent again once you change that file. A model the website refuses as a
-whole is offered again when the URDF or a mesh changes, not on every start.
+xparo sends your robot's model to your project: the URDF that
+`robot_state_publisher` publishes on `/robot_description`, with the meshes it
+names. Nothing to add to the launch command: start `robot_state_publisher` the
+way you already do (your robot's bringup, or a tutorial's launch file) and xparo
+picks the model up.
+
+- It is sent when it is new or changed. A new `/robot_description` (a restart
+  with another model, or its `robot_description` parameter set) is sent within
+  seconds; a restart with the same model only checks it (nothing is uploaded).
+- Start xparo where the robot's description packages are installed (source that
+  workspace first): the meshes are read from this machine. Only mesh files
+  (.stl .obj .dae .glb .gltf .bin) are ever read besides the URDF itself.
+- A robot in a namespace publishes `/<namespace>/robot_description`: add
+  `xparo_robot_description_topic:=/<namespace>/robot_description`.
+- `xparo_urdf:=off` turns it off. A project that does not take robot models
+  answers with a 404: xparo says so in one line at start and sends nothing.
+- A mesh the website refuses is left out (the log names its path) and the rest
+  is still sent; it is sent again once you change that file. A model the
+  website refuses as a whole is offered again when the URDF or a mesh changes,
+  not on every start.
+
+### Test in XPARO World
+
+When your project has XPARO World, the World can be your robot's simulator: it
+loads the model above, simulates its sensors, drives its wheels from `/cmd_vel`
+and talks to your ROS 2 graph through rosbridge. Nav2's TurtleBot 4 simulation
+on Jazzy, with XPARO World in place of Gazebo, in three terminals:
+
+```bash
+sudo apt install -y ros-jazzy-rosbridge-suite ros-jazzy-navigation2 ros-jazzy-nav2-bringup
+
+# 1. rosbridge, which the World page connects to
+ros2 launch rosbridge_server rosbridge_websocket_launch.xml address:=127.0.0.1
+
+# 2. the TurtleBot 4 with Nav2, SLAM and RViz, on sim time, without Gazebo
+ros2 launch nav2_bringup tb4_simulation_launch.py use_simulator:=False slam:=True
+
+# 3. xparo in sim mode
+ros2 launch xparo xparo_launch.py xparo_project_id:=<your-project-id> xparo_stage:=development use_sim_time:=true
+```
+
+xparo sends the TurtleBot's model, then prints the project's XPARO World link
+and opens it in your browser, once per launch. Press **Start** there; in the
+World's ROS 2 panel set **map → odom** and **URDF joint frames** to Off (SLAM
+and robot_state_publisher publish them) and connect. The World then publishes
+`/clock`, `/scan`, `/odom` and `/tf`, and Nav2 drives the robot through
+`/cmd_vel`. Until it connects, the nodes on sim time wait.
+
+- `use_sim_time:=true` puts xparo in sim mode; the xparo node itself stays on
+  wall time. Without it, xparo still notices a `robot_state_publisher` running
+  on sim time.
+- `xparo_task:="<task title or id>"` (optional) opens the World with that task
+  selected in its Tasks view; the title is matched with case ignored. For
+  example `xparo_task:="Patrol A"`.
+- The link is only printed, not opened, over SSH, as root, in Docker or WSL,
+  without a desktop, or with `xparo_open_browser:=false`. Open it on the
+  machine that runs rosbridge: the page connects to `localhost:9090`.
+- With `use_simulator:=False` the launch file still starts Gazebo's ROS bridge.
+  Without Gazebo it sends nothing, and the World ignores it and supplies
+  `/clock` itself. A simulator that really runs (Gazebo publishing `/clock`)
+  can't share the robot with the World: xparo says so and opens nothing, and
+  the World's ROS 2 bridge refuses to connect.
+- The TurtleBot 3: `tb3_simulation_launch.py` with the same arguments. It
+  also starts its Gazebo spawner, which waits for a Gazebo that never comes and
+  logs `Requesting list of world names.` every 5 s until you stop the launch;
+  that is harmless.
+
+#### Without Nav2's simulation launch
+
+For your own robot, or to start the pieces yourself: `robot_state_publisher`
+and Nav2 on sim time, with rosbridge and xparo as above (terminals 1 and 3).
+For the TurtleBot 4:
+
+```bash
+# robot_state_publisher with the TurtleBot 4's model, on sim time
+ros2 run robot_state_publisher robot_state_publisher --ros-args -p use_sim_time:=true \
+  -p robot_description:="$(xacro $(ros2 pkg prefix --share nav2_minimal_tb4_description)/urdf/standard/turtlebot4.urdf.xacro)"
+
+# Nav2 with SLAM, on sim time (RViz: ros2 launch nav2_bringup rviz_launch.py use_sim_time:=True)
+ros2 launch nav2_bringup bringup_launch.py slam:=True use_sim_time:=True
+```
 
 ### Other ROS 2 versions
 
@@ -108,8 +180,9 @@ The secret key is needed only on the first start; the robot then uses its own
 saved credential. Ctrl+C stops it.
 
 - What needs ROS 2 itself is not there: ROS topics, `/diagnostics` and `/rosout`
-  health, ROS bag recording, ROS parameters and ads. `--urdf` takes a file;
-  `--urdf auto` needs ROS 2 (it reads `/robot_description`).
+  health, ROS bag recording, ROS parameters and ads. The robot model is sent only
+  with `--urdf <a .urdf or .xacro file>` (there is no `/robot_description`
+  without ROS 2).
 - The example custom nodes (`custom_behaviors/` in the repository) are not part
   of the pip install.
 - The robot's credential and its synced data are kept inside the venv. Keep the

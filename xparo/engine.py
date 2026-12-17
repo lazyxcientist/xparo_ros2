@@ -143,9 +143,14 @@ class Engine():
         # shows no ads, and ads_schedule messages are ignored.
         self.ad_manager = None
         # urdf_sync.UrdfSync -- set up by setup_urdf_sync() (xparo_ros.py
-        # calls it with the xparo_urdf launch argument). None = this robot
-        # never sends its robot model (the default: no silent pickup).
+        # calls it with the xparo_urdf launch argument: "auto", the
+        # /robot_description robot_state_publisher publishes, by default).
+        # None = this robot never sends its robot model (xparo_urdf off, or
+        # the no-ROS xparo-robot without --urdf).
         self.urdf_sync = None
+        # sim_link.SimLink -- set up by setup_sim_link() (xparo_ros.py):
+        # sim mode opens the project's XPARO World page once per launch.
+        self.sim_link = None
         # Phase 13 -- XML tags sync_bt_inline_nodes most recently
         # registered, so a resync can unregister exactly those before
         # re-registering the current file set (load_plugins/register_plugins
@@ -2448,8 +2453,8 @@ class Engine():
         self._health_full_report_due = True
         if self.ad_manager is not None:
             self.ad_manager.on_connected()
-        # The robot model (xparo_urdf): checked 0-60 s after every connect,
-        # sent only when it is new or changed.
+        # The robot model (xparo_urdf): checked 0-60 s after every connect
+        # (at once in sim mode: sim_link.py), sent only when it is new or changed.
         if self.urdf_sync is not None:
             self.urdf_sync.kick()
 
@@ -2466,28 +2471,54 @@ class Engine():
         self.ad_manager.start()
         return self.ad_manager
 
-    def setup_urdf_sync(self, source="", args="", node=None):
+    def setup_urdf_sync(self, source="", args="", node=None, topic=None):
         """Send this robot's URDF (and the meshes it names) to the project
         when it is new or changed -- see urdf_sync.py's module docstring.
-        source is the xparo_urdf launch argument: a .urdf / .xacro path,
-        package://pkg/path, or "auto" (/robot_description -- needs
-        `node`); "" (the default) sends nothing. args is xparo_urdf_args.
+        source is the xparo_urdf launch argument: "auto" (the node's and
+        the launch's default: the URDF robot_state_publisher publishes on
+        /robot_description, or `topic` -- needs `node`), a .urdf / .xacro
+        path or package://pkg/path; "" / off / false / none / 0 send
+        nothing (and "" is this method's own default: the no-ROS
+        xparo-robot). args is xparo_urdf_args.
         Call before connect() so the first connection kicks it."""
+        from .urdf_sync import UrdfSync, is_auto, is_off
         self.urdf_sync = None
-        if not str(source or "").strip():
+        if is_off(source):
             return None
         if self.transport.__class__.__name__ == "TetheredTcpTransport":
-            print("[xparo urdf] xparo_urdf is set, but the tethered link has no website to send the robot model to.")
+            if not is_auto(source):     # a file named on purpose; the default stays quiet
+                print("[xparo urdf] xparo_urdf is set, but the tethered link has no website to send the robot model to.")
             return None
-        from .urdf_sync import AUTO, UrdfSync
         self.urdf_sync = UrdfSync(
             source, args, os.path.join(self.tmp_folder, "xparo", self.project_id),
             base_url=lambda: getattr(self.transport, 'website_base_url', None),
             auth=self._urdf_sync_auth)
-        if str(source).strip() == AUTO and node is not None:
-            self.urdf_sync.subscribe(node)
+        if is_auto(source) and node is not None:
+            self.urdf_sync.subscribe(node, topic)      # None / "": /robot_description
         self.urdf_sync.start()
         return self.urdf_sync
+
+    def setup_sim_link(self, mode="auto", open_browser="auto", task="", node=None, topic=None):
+        """Sim mode: XPARO World is the simulator, and its page for this
+        project opens once per launch -- see sim_link.py's module docstring.
+        mode is the xparo_sim parameter (the launch's use_sim_time): "auto"
+        (robot_state_publisher's own use_sim_time, read through its
+        parameter service -- needs `node`), "true", or "false" (nothing at
+        all). Call after setup_urdf_sync (the link comes with its answers)
+        and before connect()."""
+        from .sim_link import FALSE, TRUE, RosGraph, SimLink, parse_sim_mode
+        self.sim_link = None
+        mode = parse_sim_mode(mode)
+        if mode == FALSE or self.transport.__class__.__name__ == "TetheredTcpTransport":
+            return None
+        if node is None and mode != TRUE:
+            return None                 # auto needs the ROS graph
+        self.sim_link = SimLink(
+            mode, open_browser, task, os.path.join(self.tmp_folder, "xparo", self.project_id),
+            graph=RosGraph(node) if node is not None else None, sync=self.urdf_sync,
+            base_url=lambda: getattr(self.transport, 'website_base_url', None), topic=topic)
+        self.sim_link.start()
+        return self.sim_link
 
     def _urdf_sync_auth(self):
         """The Authorization header value for the robot-model endpoints:

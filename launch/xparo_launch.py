@@ -147,11 +147,20 @@ def generate_launch_description():
     # Ads Center: "native" (xparo's own always-on-top player), "xpshell"
     # (XP-shell's Kivy player over ROS 2) or "off". See xparo/ads/backends/.
     xparo_ads_display =                 LaunchConfiguration('xparo_ads_display',                     default="native")
-    # The robot model on the website: a .urdf / .xacro path,
-    # package://pkg/path, or "auto" (/robot_description). "" = off. See
-    # xparo/urdf_sync.py.
-    xparo_urdf =                        LaunchConfiguration('xparo_urdf',                            default="")
+    # The robot model on the website: "auto" (the URDF robot_state_publisher
+    # publishes on /robot_description, sent when new or changed);
+    # off / false / none / 0 or empty = off. A .urdf / .xacro path or
+    # package://pkg/path still works. See xparo/urdf_sync.py.
+    xparo_urdf =                        LaunchConfiguration('xparo_urdf',                            default="auto")
     xparo_urdf_args =                   LaunchConfiguration('xparo_urdf_args',                       default="")
+    xparo_robot_description_topic =     LaunchConfiguration('xparo_robot_description_topic',         default="/robot_description")
+    # Sim mode, XPARO World as the simulator (xparo/sim_link.py): "auto"
+    # (robot_state_publisher runs on sim time), "true" or "false". Passed to
+    # the node as xparo_sim, NEVER as its own use_sim_time: the xparo node
+    # stays on wall time (its timers would stop without /clock).
+    use_sim_time =                      LaunchConfiguration('use_sim_time',                          default="auto")
+    xparo_open_browser =                LaunchConfiguration('xparo_open_browser',                    default="auto")
+    xparo_task =                        LaunchConfiguration('xparo_task',                            default="")
 
 
     ####################################
@@ -180,8 +189,12 @@ def generate_launch_description():
             DeclareLaunchArgument('xparo_transport',                    default_value=xparo_transport,                  description='"django_ws" or "tethered_tcp"'),
             DeclareLaunchArgument('tethered_channels_config_path',      default_value=tethered_channels_config_path,    description='path to a tethered_channels.yaml, only used when xparo_transport=="tethered_tcp"'),
             DeclareLaunchArgument('xparo_ads_display',                  default_value=xparo_ads_display,                description='who shows Ads Center ads: "native" (xparo\'s own player), "xpshell" (XP-shell over ROS 2) or "off"'),
-            DeclareLaunchArgument('xparo_urdf',                         default_value=xparo_urdf,                       description='your robot model, sent to the project when new or changed: a .urdf / .xacro path, package://pkg/path, or "auto" (/robot_description); empty = off'),
-            DeclareLaunchArgument('xparo_urdf_args',                    default_value=xparo_urdf_args,                  description='xacro arguments for xparo_urdf: "name:=value ..."'),
+            DeclareLaunchArgument('xparo_urdf',                         default_value=xparo_urdf,                       description='your robot model, sent to the project when new or changed: "auto" = the URDF robot_state_publisher publishes on /robot_description; off = never'),
+            DeclareLaunchArgument('xparo_urdf_args',                    default_value=xparo_urdf_args,                  description='xacro arguments when xparo_urdf names a .xacro file: "name:=value ..."'),
+            DeclareLaunchArgument('xparo_robot_description_topic',      default_value=xparo_robot_description_topic,    description='where robot_state_publisher publishes the URDF (a namespaced robot: /<ns>/robot_description)'),
+            DeclareLaunchArgument('use_sim_time',                       default_value=use_sim_time,                     description='"true": a simulation with XPARO World as the simulator (opens its page once); "auto": when robot_state_publisher runs on sim time; "false": never. The xparo node itself stays on wall time'),
+            DeclareLaunchArgument('xparo_open_browser',                 default_value=xparo_open_browser,               description='in sim mode: "auto" opens the XPARO World link in a browser when there is a desktop; "false" only prints it'),
+            DeclareLaunchArgument('xparo_task',                         default_value=xparo_task,                       description='in sim mode: the task the XPARO World page preselects (optional)'),
 
 
 
@@ -211,8 +224,17 @@ def generate_launch_description():
                             # value_type=str: launch YAML-parses values, so a plain `off` arrived as the
                             # bool False and the node crash-looped on the parameter type (every distro)
                             'xparo_ads_display':                    ParameterValue(xparo_ads_display, value_type=str),
-                            'xparo_urdf':                           xparo_urdf,
-                            'xparo_urdf_args':                      xparo_urdf_args,
+                            # value_type=str like xparo_ads_display: xparo_urdf:=off
+                            # (or false / true / 0) arrived as a YAML bool or int
+                            # and crash-looped the node too (WF1 F1)
+                            'xparo_urdf':                           ParameterValue(xparo_urdf, value_type=str),
+                            'xparo_urdf_args':                      ParameterValue(xparo_urdf_args, value_type=str),
+                            'xparo_robot_description_topic':        ParameterValue(xparo_robot_description_topic, value_type=str),
+                            # the launch's use_sim_time, as xparo_sim: never the
+                            # node's own use_sim_time (see sim_link.py)
+                            'xparo_sim':                            ParameterValue(use_sim_time, value_type=str),
+                            'xparo_open_browser':                   ParameterValue(xparo_open_browser, value_type=str),
+                            'xparo_task':                           ParameterValue(xparo_task, value_type=str),
 
                             }],
                 output='screen',
