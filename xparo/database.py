@@ -38,6 +38,8 @@ class XP_Database():
         # sent in the robot info so the project's website doesn't count a
         # development/testing/review robot as one in service.
         self.xparo_stage = xparo_stage
+        # (ST1, F8) Engine.sim_state, set by the engine: True / False / None
+        self.sim_state = None
         self.unique_id = self.get_device_uuid()
         # self.xparo_website_url = ""
 
@@ -319,6 +321,12 @@ class XP_Database():
             # development / testing / review / production: only production
             # counts as "in service" on the project's website.
             return_dict['data']['xparo_stage'] = str(self.xparo_stage)
+        # (ST1, F8) sim mode, when known (Engine.sim_state): the website keeps
+        # data["sim"] (this info replaces the robot's data as a whole), labels
+        # the robot "Simulated" and never books it as an ad screen
+        sim = self.sim_state() if callable(self.sim_state) else None
+        if sim is True:
+            return_dict['data']['sim'] = True
 
         # No command_for override, unlike ROBOT_HEARTBEAT just below this --
         # this is deliberately sent over whichever transport is actually

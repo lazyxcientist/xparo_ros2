@@ -151,6 +151,9 @@ class Engine():
         # sim_link.SimLink -- set up by setup_sim_link() (xparo_ros.py):
         # sim mode opens the project's XPARO World page once per launch.
         self.sim_link = None
+        # (ST1, F8) whether setup_sim_link() ran: before it, sim mode is
+        # unknown (nothing sent); after it, no SimLink means not simulated
+        self._sim_link_set_up = False
         # Phase 13 -- XML tags sync_bt_inline_nodes most recently
         # registered, so a resync can unregister exactly those before
         # re-registering the current file set (load_plugins/register_plugins
@@ -292,6 +295,7 @@ class Engine():
                                             xparo_website_url,
                                             self.BAG_DIR,self.record_bags,rosbag_control,
                                             xparo_stage=self.xparo_stage)
+        self.local_database.sim_state = self.sim_state
         try:
             threading.Thread(target=self._logging_update_loop, daemon=True).start()
         except:
@@ -467,10 +471,42 @@ class Engine():
         self._refresh_self_diagnostics()
         aggregator = self._get_diagnostics_aggregator()
         diagnostics_level = aggregator.snapshot()["overall_level"] if aggregator is not None else None
-        return {"ROBOT_HEARTBEAT": {
+        beat = {
             "device_id": self.local_database.unique_id,
             "diagnostics_level": diagnostics_level,
-        }}
+        }
+        sim = self.sim_state()
+        if sim is not None:
+            beat["sim"] = sim
+        return {"ROBOT_HEARTBEAT": beat}
+
+    def sim_state(self):
+        """(ST1, F8) True while this robot runs against a simulator (sim
+        mode: sim_link.SimLink.sim), False when it knows it doesn't, None
+        while unknown (setup_sim_link() not run yet, or sim mode not decided
+        yet). The heartbeat and the robot info carry it as "sim" (only when
+        known): the dashboard labels the robot "Simulated" and never books
+        it as an ad screen."""
+        link = self.sim_link
+        if link is None:
+            return False if self._sim_link_set_up else None
+        sim = getattr(link, 'sim', None)
+        return sim if isinstance(sim, bool) else None
+
+    def _on_sim_decided(self, sim):
+        """SimLink decided sim mode (on its thread): the website hears it at
+        once (a heartbeat now, not up to 30 s later), sent from a short
+        daemon thread so a slow website never holds SimLink (it opens the
+        World link next). Never raises."""
+        if self.local_database is None or not getattr(self.local_database, 'unique_id', None):
+            return
+        threading.Thread(target=self._send_sim_heartbeat, name="xparo-sim-beat", daemon=True).start()
+
+    def _send_sim_heartbeat(self):
+        try:
+            self.private_send(json.dumps(self._build_heartbeat_payload()), command_for="rest")
+        except Exception as exc:  # noqa: BLE001 -- the next heartbeat carries it anyway
+            print(f"xparo: could not send the sim mode at once ({type(exc).__name__}); the next heartbeat carries it")
 
     def _get_problem_tracker(self):
         """health.ProblemTracker owned by the Xparo node (fed by /rosout
@@ -2509,14 +2545,15 @@ class Engine():
         from .sim_link import FALSE, TRUE, RosGraph, SimLink, parse_sim_mode
         self.sim_link = None
         mode = parse_sim_mode(mode)
-        if mode == FALSE or self.transport.__class__.__name__ == "TetheredTcpTransport":
+        if mode == FALSE or self.transport.__class__.__name__ == "TetheredTcpTransport" or (node is None and mode != TRUE):
+            self._sim_link_set_up = True    # no sim mode: the heartbeat says "sim": false (auto needs the ROS graph)
             return None
-        if node is None and mode != TRUE:
-            return None                 # auto needs the ROS graph
         self.sim_link = SimLink(
             mode, open_browser, task, os.path.join(self.tmp_folder, "xparo", self.project_id),
             graph=RosGraph(node) if node is not None else None, sync=self.urdf_sync,
-            base_url=lambda: getattr(self.transport, 'website_base_url', None), topic=topic)
+            base_url=lambda: getattr(self.transport, 'website_base_url', None), topic=topic,
+            on_decided=self._on_sim_decided)
+        self._sim_link_set_up = True        # after the link exists: a heartbeat in between says nothing (not "false")
         self.sim_link.start()
         return self.sim_link
 

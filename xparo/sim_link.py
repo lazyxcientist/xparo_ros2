@@ -263,7 +263,7 @@ class SimLink:
     start() runs it in a daemon thread until it is done."""
 
     def __init__(self, mode, open_browser, task, state_dir, graph=None, sync=None, base_url=None, topic=None,
-                 log=print, clock=time.monotonic, opener=None, desktop=None, run_id=None):
+                 log=print, clock=time.monotonic, opener=None, desktop=None, run_id=None, on_decided=None):
         self.mode = parse_sim_mode(mode)
         self.open_mode = parse_open_browser(open_browser)
         self.task = _text(task)[:MAX_TASK]
@@ -282,6 +282,8 @@ class SimLink:
         self._tries = 0
         self._hinted = False
         self.sim = None            # None: not known yet; True / False
+        # (ST1, F8) called once with True / False when sim mode is decided (the engine tells the website at once)
+        self.on_decided = on_decided
         self.sim_since = None
         self.url = None            # the website's world_url
         self.no_link = None        # why no link came: 'not_found', 'no_url'
@@ -324,6 +326,7 @@ class SimLink:
             decided = self._decide(now)
             if self.sim is None:
                 return decided
+            self._tell_decided()
             if self.sim is False:
                 return self._finish('off' if self.mode == FALSE else 'wall')
         if now - self.sim_since < SETTLE_S:
@@ -347,6 +350,14 @@ class SimLink:
         if self._other_simulator():
             return self._finish('simulator')
         return self._finish(self._show(link))
+
+    def _tell_decided(self):
+        if self.on_decided is None:
+            return
+        try:
+            self.on_decided(self.sim)
+        except Exception as exc:  # noqa: BLE001 -- telling the website is best effort; the heartbeat carries it too
+            self.log(f'Sim mode: could not tell the website at once ({type(exc).__name__}).')
 
     def _finish(self, result):
         self.done, self.result = True, result

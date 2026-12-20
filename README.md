@@ -145,6 +145,155 @@ ros2 run robot_state_publisher robot_state_publisher --ros-args -p use_sim_time:
 ros2 launch nav2_bringup bringup_launch.py slam:=True use_sim_time:=True
 ```
 
+#### Arms and joints (ros2_control)
+
+The World can also be your robot's ros2_control hardware: your own
+`controller_manager` and controllers (joint_trajectory_controller,
+forward_command_controller, diff_drive_controller, MoveIt) run as on the
+robot, with the hardware plugin `topic_based_ros2_control/TopicBasedSystem`.
+It sends the commands as `sensor_msgs/msg/JointState` on
+`/robot_joint_commands`; the World moves those joints (position or velocity
+commands) and publishes their states on `/robot_joint_states`. In the URDF you
+load for the simulation (a robot without a `<ros2_control>` block gets neither
+topic):
+
+```xml
+<ros2_control name="MyRobotSystem" type="system">
+  <hardware>
+    <plugin>topic_based_ros2_control/TopicBasedSystem</plugin>
+    <param name="joint_commands_topic">/robot_joint_commands</param>
+    <param name="joint_states_topic">/robot_joint_states</param>
+    <param name="trigger_joint_command_threshold">-1</param>
+  </hardware>
+  <joint name="shoulder_joint">
+    <command_interface name="position"/>
+    <state_interface name="position"/>
+    <state_interface name="velocity"/>
+  </joint>
+  <joint name="left_wheel_joint">
+    <command_interface name="velocity"/>
+    <state_interface name="position"/>
+    <state_interface name="velocity"/>
+  </joint>
+  <!-- right_wheel_joint as left_wheel_joint -->
+</ros2_control>
+```
+
+Keep `trigger_joint_command_threshold` at -1: with the plugin's default it
+stops sending once the position joints are where they should be, and the
+wheels' velocity commands with them. Declare one command interface per joint:
+a joint with both `position` and `velocity` follows the position (the plugin
+sends a value for every declared interface, 0.0 for the one no controller
+uses). A comment in the URDF with a colon and a space (`<!-- note: ... -->`)
+stops `robot_state_publisher` below from reading `-p robot_description:=`:
+take it out or reword it.
+
+ros2_control and its controllers:
+
+```bash
+sudo apt install -y ros-jazzy-ros2-control ros-jazzy-ros2-controllers
+```
+
+topic_based_ros2_control may have no apt package for your ROS 2
+(`apt-cache policy ros-jazzy-topic-based-ros2-control` prints nothing then);
+build it in your workspace (`sudo rosdep init` once per computer and
+`rosdep update` first, if you have never used rosdep):
+
+```bash
+mkdir -p ~/ros2_ws/src && cd ~/ros2_ws/src
+git clone https://github.com/PickNikRobotics/topic_based_ros2_control.git
+cd ~/ros2_ws && rosdep install --from-paths src --ignore-src -y
+colcon build --packages-select topic_based_ros2_control --cmake-args -DBUILD_TESTING=OFF && source install/setup.bash
+```
+
+`-DBUILD_TESTING=OFF` skips the package's own tests: without it CMake stops
+at `find_package(ros_testing)`, a test-only package that only the
+`rosdep install` line installs.
+
+A controllers file for that robot, `my_controllers.yaml`:
+
+```yaml
+controller_manager:
+  ros__parameters:
+    update_rate: 50
+    use_sim_time: true
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    arm_controller:
+      type: forward_command_controller/ForwardCommandController
+    diff_drive_controller:
+      type: diff_drive_controller/DiffDriveController
+
+arm_controller:
+  ros__parameters:
+    joints: [shoulder_joint]
+    interface_name: position
+
+diff_drive_controller:
+  ros__parameters:
+    left_wheel_names: [left_wheel_joint]
+    right_wheel_names: [right_wheel_joint]
+    wheel_separation: 0.36
+    wheel_radius: 0.07
+    enable_odom_tf: false
+```
+
+Keep `update_rate` at 100 or below in the simulation: each command message
+crosses rosbridge and the browser (the World's ROS 2 panel shows their rate
+and warns above 200 a second).
+
+Then, with rosbridge and xparo as above (terminals 1 and 3) and the World
+connected (it publishes `/clock`; on sim time the controllers wait for it),
+on sim time, each long-running command in its own terminal:
+
+```bash
+# 4. robot_state_publisher with your model
+ros2 run robot_state_publisher robot_state_publisher --ros-args -p use_sim_time:=true \
+  -p robot_description:="$(xacro my_robot.urdf.xacro)"
+
+# 5. controller_manager with the World as its hardware (this terminal needs the
+#    workspace that has topic_based_ros2_control, or it can't load the plugin)
+source ~/ros2_ws/install/setup.bash
+ros2 run controller_manager ros2_control_node --ros-args --params-file my_controllers.yaml
+
+# 6. the controllers, then a check and two commands
+ros2 run controller_manager spawner joint_state_broadcaster arm_controller diff_drive_controller
+ros2 control list_controllers
+ros2 topic pub --once /arm_controller/commands std_msgs/msg/Float64MultiArray "{data: [0.3]}"
+ros2 topic pub -r 10 /diff_drive_controller/cmd_vel geometry_msgs/msg/TwistStamped "{twist: {linear: {x: 0.2}}}"
+```
+
+- The World's Joints panel (Robot sheet) shows **commanded by ROS** on each
+  joint your controllers drive; **Take back** there ignores that joint's
+  commands until **Let ROS drive**. The E-stop key (K) stops everything and
+  holds new commands until **Resume ROS commands** in the ROS 2 panel (or a
+  new task run). After Resume your controllers' latest command applies at
+  once: an arm jumps to where its controller now wants it.
+- As soon as `ros2_control_node` runs, the plugin sends every command
+  interface's value, 0.0 until a controller writes one (or the joint's state
+  interface `initial_value`), so the arm goes to 0 then. A deactivated
+  position controller's last command stays and is still sent: the joint holds
+  there.
+- A drive wheel takes velocity commands only. While they come (each lapses
+  500 ms after the last) they win over `/cmd_vel`; a person at the keys wins
+  over both.
+- `enable_odom_tf: false`: the World publishes `odom` → base itself.
+  diff_drive_controller's own odometry is on `/diff_drive_controller/odom`.
+- Effort commands are not simulated.
+- A wheel whose URDF axis points along -y reports its velocity with the sign
+  flipped, so a velocity loop closed through its state sees it inverted.
+- A relative `joint_commands_topic` or `joint_states_topic` is taken in the root
+  namespace; with a namespaced controller_manager give absolute names.
+- Velocity commands lapse 500 ms (wall time) after the last: below about 2
+  frames a second (a very heavy world, a background tab) they lapse between
+  frames and the joints stop and start.
+- The World caps the drive at the DiffDrive plugin's `max_linear_velocity`
+  both ways (`min_linear_velocity` is not read).
+- Check the World without a controller manager:
+  `ros2 topic pub -r 20 /robot_joint_commands sensor_msgs/msg/JointState "{name: [shoulder_joint], position: [0.3]}"`,
+  then `ros2 topic echo /robot_joint_states sensor_msgs/msg/JointState --once`
+  (with the type it does not depend on the ROS 2 daemon having seen the topic yet).
+
 ### Other ROS 2 versions
 
 The commands above are for Jazzy. On another ROS 2, put its name in the three
