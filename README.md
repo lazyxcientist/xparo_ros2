@@ -94,11 +94,16 @@ on Jazzy, with XPARO World in place of Gazebo, in three terminals:
 ```bash
 sudo apt install -y ros-jazzy-rosbridge-suite ros-jazzy-navigation2 ros-jazzy-nav2-bringup
 
+# once: Nav2's params with a rolling global costmap, 50 m around the robot (why: "Run a World task through Nav2")
+sed -e 's/plugins: \["static_layer", "obstacle_layer", "inflation_layer"\]/rolling_window: true\n      width: 50\n      height: 50\n      plugins: ["obstacle_layer", "inflation_layer"]/' \
+  $(ros2 pkg prefix --share nav2_bringup)/params/nav2_params.yaml > ~/nav2_world.yaml
+test "$(grep -c 'rolling_window: true' ~/nav2_world.yaml)" = 2 || echo 'ERROR: ~/nav2_world.yaml has no rolling global costmap: the sed changed nothing (is nav2_bringup installed? has its global_costmap plugins line changed?)' >&2
+
 # 1. rosbridge, which the World page connects to
 ros2 launch rosbridge_server rosbridge_websocket_launch.xml address:=127.0.0.1
 
 # 2. the TurtleBot 4 with Nav2, SLAM and RViz, on sim time, without Gazebo
-ros2 launch nav2_bringup tb4_simulation_launch.py use_simulator:=False slam:=True
+ros2 launch nav2_bringup tb4_simulation_launch.py use_simulator:=False slam:=True params_file:=$HOME/nav2_world.yaml
 
 # 3. xparo in sim mode
 ros2 launch xparo xparo_launch.py xparo_project_id:=<your-project-id> xparo_stage:=development use_sim_time:=true
@@ -125,15 +130,123 @@ and robot_state_publisher publish them) and connect. The World then publishes
   `/clock` itself. A simulator that really runs (Gazebo publishing `/clock`)
   can't share the robot with the World: xparo says so and opens nothing, and
   the World's ROS 2 bridge refuses to connect.
-- The TurtleBot 3: `tb3_simulation_launch.py` with the same arguments. It
+- The TurtleBot 3: `tb3_simulation_launch.py` with the same arguments
+  (`use_simulator:=False slam:=True params_file:=$HOME/nav2_world.yaml`). It
   also starts its Gazebo spawner, which waits for a Gazebo that never comes and
   logs `Requesting list of world names.` every 5 s until you stop the launch;
   that is harmless.
 
+#### Run a World task through Nav2
+
+While the World's ROS 2 bridge is connected and Nav2 runs (the launch
+above), a World task's `NavigateTo` and `DockRobot` go to Nav2: the World
+sends a `nav2_msgs/action/NavigateToPose` goal to `/navigate_to_pose`
+through rosbridge, follows its feedback and ends on Nav2's result
+(succeeded, aborted or canceled). Nav2 alone drives `/cmd_vel` then; the
+World's own driver stays off. With no Nav2 in the graph, or no bridge, the
+same task runs on the World's built-in driver. The Tasks view says which
+before you press Run, on the running task and on its result
+("NavigateTo and DockRobot: **Nav2**" or "**built-in driver**"), and the
+task report records it (`driver`; per action Nav2's status, its recoveries,
+the goal in the `map` frame and the robot's true distance from the place).
+
+Why `~/nav2_world.yaml` (the tutorial's first step): in the open, Nav2's
+default global costmap is SLAM's map, which ends where the lidar stops
+seeing (at the Balzers start spot it ended at the robot), and Nav2 refuses a
+goal outside it: `START_OUTSIDE_MAP` (error 203) or `GOAL_OUTSIDE_MAP` (204).
+That file gives Nav2 a rolling global costmap instead (SLAM still gives
+`map` → `odom`). It is centred on the robot, so a 50 m window reaches 25 m
+from it: set `width` and `height` (metres) to at least twice the distance of
+the farthest place one goal goes to, plus a few metres. A place farther than
+that fails with error 204 and the World says to raise them. A bigger window
+costs Nav2 more memory and planning time (at 0.05 m cells, 50 m is a
+1000 × 1000 grid).
+
+A new project's first robot model brings the example task *Example:
+patrol A, B and back* and its places. Terminal 3, xparo, opens the World
+with it picked:
+
+```bash
+ros2 launch xparo xparo_launch.py xparo_project_id:=<your-project-id> xparo_stage:=development \
+  use_sim_time:=true xparo_task:="Example: patrol A, B and back"
+```
+
+Press **Start**, let the bridge connect, open the Tasks view and wait until
+it says "NavigateTo and DockRobot: **Nav2**" (the bridge's panel, World (Y)
+› Topics, says **Nav2 runs here**; Nav2's lifecycle activates `bt_navigator`
+once SLAM's `map` → `odom` is there), then **Run in the world**. The World
+looks for Nav2 every 5 s, but only while the Tasks view or the bridge's panel
+is open or a task runs.
+
+- Places are stored in World coordinates; the goal goes to Nav2 in the
+  `map` frame. The World compares the robot's true pose with the pose
+  `/tf` gives it in `map` (`map` → `odom` from SLAM or AMCL, `odom` → base
+  from the World) and moves the place by that difference, read once per
+  goal. With the World's own `map` → `odom` (the panel's option On) the two
+  frames are the same.
+- The action fails with the reason, and no goal goes out, when `/tf` has no
+  `map` → `odom` within 4 s (SLAM or AMCL has no map or pose yet) or it is
+  more than 2 s old (it stopped updating), or when Nav2 rejects the goal.
+- When Nav2 says it arrived but the robot is farther from the place than the
+  action's `tolerance` (default 0.5 m; `DockRobot` 0.5 m), the World measures
+  through `map` → `odom` of that moment. If SLAM's map has drifted from the
+  World by enough to explain it (an open street gives SLAM little to match:
+  0.55-2.65 m per leg of the example patrol in our runs), it sends the place
+  again where that map has it now, at most 3 goals, then fails and says how
+  far off the robot is. The run's report has `resent` (goals sent again) and
+  `drift_m` (how far from the place the robot was at the first "arrived").
+  If not, Nav2 stopped within its own goal tolerance, which is looser than
+  the task's: the action fails (with SLAM's map after one goal again, since
+  SLAM may still correct `map` → `odom` just after Nav2's last check) and
+  says so. Tighten `xy_goal_tolerance` (FollowPath's `general_goal_checker`;
+  0.25 m in Nav2's default params) or raise the task's `tolerance`.
+- One goal at a time: when a task stops one goal and starts the next in the
+  same tick (a reactive tree's "battery low: halt `NavigateTo`, start
+  `DockRobot`"), the next goal goes once Nav2 has ended the first.
+- If Nav2 stops while a goal is out (its launch ended), the action fails after
+  two checks of the graph 5 s apart. A goal whose feedback stops for 10 s
+  (Nav2 restarted between two checks), or that got neither feedback nor
+  result for 10 s while Nav2 isn't confirmed in the graph (30 s while it is),
+  fails too. rosbridge_suite 2.7.1 itself keeps waiting for that goal's result
+  in a thread until rosbridge restarts; the World sends nothing more for it.
+- When it first finds Nav2, the World checks that this rosbridge passes
+  Nav2's action: it sends a goal to `/navigate_to_pose` with a field the goal
+  doesn't have (`xparo_sim_action_check`), which rosbridge refuses before it
+  makes an action client, so nothing reaches Nav2 and nothing stays in
+  rosbridge. Your rosbridge terminal shows that as one line, once per page
+  and rosbridge URL: `[ERROR] ... send_action_goal to '/navigate_to_pose'
+  failed: Message type nav2_msgs/NavigateToPose_Goal does not have a field
+  xparo_sim_action_check`. A rosbridge that sends nothing back in 5 s (no
+  action support, or an `actions_glob` that leaves out `/navigate_to_pose`)
+  is asked again at the next checks (3 times a connection); until it answers
+  it never gets a goal, the World uses the built-in driver and the panel says
+  why.
+- Keep rosbridge's `send_action_goals_in_new_thread` at its default, true:
+  with false, a World goal holds rosbridge's incoming queue for the whole
+  goal, so no `/clock` or `/tf` from the World gets in and a cancel waits.
+- **Cancel** in the Tasks view, the E-stop key (K), Disconnect and closing
+  the tab cancel the goal. Disconnect waits up to 2 s for Nav2 to confirm.
+  A goal left behind when the connection dropped, or by a Disconnect Nav2
+  didn't confirm, is cancelled at the next connect to the same rosbridge URL from
+  the same project within 15 minutes; that cancels every goal
+  `/navigate_to_pose` has, one sent from RViz too.
+- After the E-stop, `/cmd_vel` from ROS (Nav2's too) is held until **Resume
+  ROS commands** in the bridge's panel; a task that would use Nav2 doesn't
+  start until then.
+- While a ROS node drives `/cmd_vel` through the bridge (a teleop), a World
+  task doesn't start; a task on the built-in driver stops when one starts.
+  One driver at a time.
+
 #### Without Nav2's simulation launch
 
 For your own robot, or to start the pieces yourself: `robot_state_publisher`
-and Nav2 on sim time, with rosbridge and xparo as above (terminals 1 and 3).
+and Nav2 on sim time, with rosbridge and xparo as above (terminals 1 and 3)
+and `~/nav2_world.yaml` from the tutorial's first step. The sed and its check
+fit only Nav2's stock params file. For your own params file, make the same
+change by hand in a copy: under `global_costmap:` › `global_costmap:` ›
+`ros__parameters:` set `rolling_window: true`, `width: 50` and `height: 50`
+(metres, see above), and remove `"static_layer"` from its `plugins` list;
+then pass that copy as `params_file:=`.
 For the TurtleBot 4:
 
 ```bash
@@ -142,7 +255,7 @@ ros2 run robot_state_publisher robot_state_publisher --ros-args -p use_sim_time:
   -p robot_description:="$(xacro $(ros2 pkg prefix --share nav2_minimal_tb4_description)/urdf/standard/turtlebot4.urdf.xacro)"
 
 # Nav2 with SLAM, on sim time (RViz: ros2 launch nav2_bringup rviz_launch.py use_sim_time:=True)
-ros2 launch nav2_bringup bringup_launch.py slam:=True use_sim_time:=True
+ros2 launch nav2_bringup bringup_launch.py slam:=True use_sim_time:=True params_file:=$HOME/nav2_world.yaml
 ```
 
 #### Arms and joints (ros2_control)
@@ -279,6 +392,10 @@ ros2 topic pub -r 10 /diff_drive_controller/cmd_vel geometry_msgs/msg/TwistStamp
   over both.
 - `enable_odom_tf: false`: the World publishes `odom` → base itself.
   diff_drive_controller's own odometry is on `/diff_drive_controller/odom`.
+- joint_state_broadcaster publishes `/joint_states` for the `<ros2_control>`
+  joints. While it does, the World leaves those joints out of its own
+  `/joint_states` (the others, a caster or a mimic finger, still go out),
+  so the two don't fight in RViz; the ROS 2 panel says so.
 - Effort commands are not simulated.
 - A wheel whose URDF axis points along -y reports its velocity with the sign
   flipped, so a velocity loop closed through its state sees it inverted.
