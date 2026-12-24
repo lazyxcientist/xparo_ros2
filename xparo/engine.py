@@ -296,6 +296,7 @@ class Engine():
                                             self.BAG_DIR,self.record_bags,rosbag_control,
                                             xparo_stage=self.xparo_stage)
         self.local_database.sim_state = self.sim_state
+        self.local_database.make_it_offline = lambda: getattr(self, 'make_it_offline', None)   # (OW2)
         try:
             threading.Thread(target=self._logging_update_loop, daemon=True).start()
         except:
@@ -478,6 +479,12 @@ class Engine():
         sim = self.sim_state()
         if sim is not None:
             beat["sim"] = sim
+        # (OW2) launched with make_it_offline:=true or not (known once
+        # setup_sim_link ran): the project's World page downloads the map
+        # around the spawn and goes Private, as the link's &offline=1 does
+        offline = getattr(self, 'make_it_offline', None)
+        if offline is not None:
+            beat["make_it_offline"] = bool(offline)
         return {"ROBOT_HEARTBEAT": beat}
 
     def sim_state(self):
@@ -2534,16 +2541,19 @@ class Engine():
         self.urdf_sync.start()
         return self.urdf_sync
 
-    def setup_sim_link(self, mode="auto", open_browser="auto", task="", node=None, topic=None):
+    def setup_sim_link(self, mode="auto", open_browser="auto", task="", node=None, topic=None, offline=False):
         """Sim mode: XPARO World is the simulator, and its page for this
         project opens once per launch -- see sim_link.py's module docstring.
         mode is the xparo_sim parameter (the launch's use_sim_time): "auto"
         (robot_state_publisher's own use_sim_time, read through its
         parameter service -- needs `node`), "true", or "false" (nothing at
-        all). Call after setup_urdf_sync (the link comes with its answers)
-        and before connect()."""
-        from .sim_link import FALSE, TRUE, RosGraph, SimLink, parse_sim_mode
+        all). offline is xparo_make_it_offline (the launch's
+        make_it_offline): the link asks for &offline=1, and the heartbeat
+        says "make_it_offline" (OW2). Call after setup_urdf_sync (the link
+        comes with its answers) and before connect()."""
+        from .sim_link import FALSE, TRUE, RosGraph, SimLink, parse_offline, parse_sim_mode
         self.sim_link = None
+        self.make_it_offline = parse_offline(offline)
         mode = parse_sim_mode(mode)
         if mode == FALSE or self.transport.__class__.__name__ == "TetheredTcpTransport" or (node is None and mode != TRUE):
             self._sim_link_set_up = True    # no sim mode: the heartbeat says "sim": false (auto needs the ROS graph)
@@ -2552,7 +2562,7 @@ class Engine():
             mode, open_browser, task, os.path.join(self.tmp_folder, "xparo", self.project_id),
             graph=RosGraph(node) if node is not None else None, sync=self.urdf_sync,
             base_url=lambda: getattr(self.transport, 'website_base_url', None), topic=topic,
-            on_decided=self._on_sim_decided)
+            on_decided=self._on_sim_decided, offline=self.make_it_offline)
         self._sim_link_set_up = True        # after the link exists: a heartbeat in between says nothing (not "false")
         self.sim_link.start()
         return self.sim_link

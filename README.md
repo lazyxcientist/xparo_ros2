@@ -122,6 +122,13 @@ and robot_state_publisher publish them) and connect. The World then publishes
 - `xparo_task:="<task title or id>"` (optional) opens the World with that task
   selected in its Tasks view; the title is matched with case ignored. For
   example `xparo_task:="Patrol A"`.
+- `make_it_offline:=true` (default `false`) adds `&offline=1` to the link. On
+  its first load the World page downloads the map around the robot's spawn
+  (1 km) into the browser, then switches from Live (the shared open world) to
+  Private (your project's own room) there. Later loads use the kept map, and
+  you can manage the kept areas in World > Room > Offline areas. The
+  heartbeat tells the website too, so the project's **Enter sim world** does
+  the same once in each browser.
 - The link is only printed, not opened, over SSH, as root, in Docker or WSL,
   without a desktop, or with `xparo_open_browser:=false`. Open it on the
   machine that runs rosbridge: the page connects to `localhost:9090`.

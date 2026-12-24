@@ -10,6 +10,10 @@ node's own use_sim_time: the node stays on wall time, its timers would stop with
                         taken as true, and the node is put back on wall time (keep_wall_time).
     xparo_open_browser  auto (default): open the link in a browser when this machine has a desktop; false: print it.
     xparo_task          optional: the task the World page preselects (&task=<xparo_task>).
+    xparo_make_it_offline  (the launch's make_it_offline:=) true: the link also asks for &offline=1 -- the World page
+                        downloads the map around the robot's spawn into the browser on its first load, then goes
+                        Private (the project room) there; later loads use the kept map. Default false. The heartbeat
+                        tells the website too ("make_it_offline"), so the project's "Enter sim world" does the same.
 
 In sim mode:
  1. the robot model is offered at once, without the 0-60 s connect jitter (urdf_sync.UrdfSync.hurry).
@@ -80,6 +84,11 @@ def parse_sim_mode(value):
 
 def parse_open_browser(value):
     return FALSE if _text(value).lower() in FALSE_WORDS else AUTO
+
+
+def parse_offline(value):
+    """xparo_make_it_offline / the launch's make_it_offline -> True only for true / 1 / yes / on."""
+    return _text(value).lower() in TRUE_WORDS
 
 
 def is_rosbridge(node_name):
@@ -158,9 +167,9 @@ def _same_site(host):
     return host[4:] if host.startswith('www.') else host
 
 
-def world_link(world_url, task='', base_url=None):
-    """world_url + '&ros=1' (+ '&task=...'), or None when world_url is not an http(s) link on the robot's own
-    website (its host, give or take a www. prefix)."""
+def world_link(world_url, task='', base_url=None, offline=False):
+    """world_url + '&ros=1' (+ '&task=...') (+ '&offline=1' with make_it_offline), or None when world_url is not an
+    http(s) link on the robot's own website (its host, give or take a www. prefix)."""
     url, base = _text(world_url), _text(base_url)
     if url.startswith('/') and not url.startswith('//') and base:
         url = base.rstrip('/') + url              # a website answering with a path: on its own host
@@ -176,6 +185,8 @@ def world_link(world_url, task='', base_url=None):
     task = _text(task)[:MAX_TASK]
     if task:
         url += '&task=' + urllib.parse.quote(task, safe='')
+    if offline:
+        url += '&offline=1'
     return url + hash_mark + fragment
 
 
@@ -263,10 +274,12 @@ class SimLink:
     start() runs it in a daemon thread until it is done."""
 
     def __init__(self, mode, open_browser, task, state_dir, graph=None, sync=None, base_url=None, topic=None,
-                 log=print, clock=time.monotonic, opener=None, desktop=None, run_id=None, on_decided=None):
+                 log=print, clock=time.monotonic, opener=None, desktop=None, run_id=None, on_decided=None,
+                 offline=False):
         self.mode = parse_sim_mode(mode)
         self.open_mode = parse_open_browser(open_browser)
         self.task = _text(task)[:MAX_TASK]
+        self.offline = parse_offline(offline)      # make_it_offline: the link asks for &offline=1
         self.state_dir = state_dir
         self.graph, self.sync, self.base_url = graph, sync, base_url
         self.topic = _text(topic) or TOPIC
@@ -342,7 +355,8 @@ class SimLink:
         if url is None:
             self.log(self._no_link_text(no_link))
             return self._finish('no_link')
-        link = world_link(url, self.task, self.base_url() if callable(self.base_url) else self.base_url)
+        link = world_link(url, self.task, self.base_url() if callable(self.base_url) else self.base_url,
+                          offline=self.offline)
         if link is None:
             self.log('Sim mode: the website sent an XPARO World link this robot does not open (not an http(s) '
                      'link on its own website); open the World from the dashboard.')

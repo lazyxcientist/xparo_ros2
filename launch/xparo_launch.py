@@ -161,6 +161,10 @@ def generate_launch_description():
     use_sim_time =                      LaunchConfiguration('use_sim_time',                          default="auto")
     xparo_open_browser =                LaunchConfiguration('xparo_open_browser',                    default="auto")
     xparo_task =                        LaunchConfiguration('xparo_task',                            default="")
+    # (OW2) make_it_offline:=true: the World link asks for &offline=1 (the page
+    # downloads the map around the spawn, then goes Private). Passed to the
+    # node as xparo_make_it_offline.
+    make_it_offline =                   LaunchConfiguration('make_it_offline',                       default="false")
 
 
     ####################################
@@ -195,6 +199,7 @@ def generate_launch_description():
             DeclareLaunchArgument('use_sim_time',                       default_value=use_sim_time,                     description='"true": a simulation with XPARO World as the simulator (opens its page once); "auto": when robot_state_publisher runs on sim time; "false": never. The xparo node itself stays on wall time'),
             DeclareLaunchArgument('xparo_open_browser',                 default_value=xparo_open_browser,               description='in sim mode: "auto" opens the XPARO World link in a browser when there is a desktop; "false" only prints it'),
             DeclareLaunchArgument('xparo_task',                         default_value=xparo_task,                       description='in sim mode: the task the XPARO World page preselects (optional)'),
+            DeclareLaunchArgument('make_it_offline',                    default_value=make_it_offline,                  description='"true": the XPARO World page downloads the map around the robot\'s spawn into the browser for offline use on its first load, then switches to Private (the project room); later loads use the kept map. Default "false"'),
 
 
 
@@ -235,6 +240,8 @@ def generate_launch_description():
                             'xparo_sim':                            ParameterValue(use_sim_time, value_type=str),
                             'xparo_open_browser':                   ParameterValue(xparo_open_browser, value_type=str),
                             'xparo_task':                           ParameterValue(xparo_task, value_type=str),
+                            # value_type=str: make_it_offline:=true arrives as a YAML bool otherwise
+                            'xparo_make_it_offline':                ParameterValue(make_it_offline, value_type=str),
 
                             }],
                 output='screen',

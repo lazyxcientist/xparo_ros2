@@ -157,6 +157,11 @@ class Xparo(Node):
             self, "xparo_open_browser", xparo_config.get("xparo_open_browser", "auto"))
         # Optional: the task the World page preselects.
         self.xparo_task = declare_text_parameter(self, "xparo_task", xparo_config.get("xparo_task", ""))
+        # (OW2) the launch's make_it_offline:=true: the World page downloads
+        # the map around the spawn on its first load and goes Private there
+        # (the link's &offline=1, and the heartbeat's "make_it_offline").
+        self.xparo_make_it_offline = declare_text_parameter(
+            self, "xparo_make_it_offline", xparo_config.get("xparo_make_it_offline", "false"))
 
 
         self.ask_question = self.create_subscription(String, '/xparo/ask', self.ask_question_fun, 10)
@@ -314,7 +319,8 @@ class Xparo(Node):
                                           topic=self.xparo_robot_description_topic)
         # After the robot model (the World link comes with its answers).
         self.xparo_engine.setup_sim_link(self.xparo_sim, self.xparo_open_browser, self.xparo_task, node=self,
-                                         topic=self.xparo_robot_description_topic)
+                                         topic=self.xparo_robot_description_topic,
+                                         offline=self.xparo_make_it_offline)
         self.xparo_engine.connect()
         self.create_timer(SELF_DIAGNOSTICS_PERIOD_SEC, self._publish_self_diagnostics)
         self.create_timer(HEALTH_FLUSH_SEC, self.xparo_engine.flush_health)

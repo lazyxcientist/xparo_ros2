@@ -40,6 +40,8 @@ class XP_Database():
         self.xparo_stage = xparo_stage
         # (ST1, F8) Engine.sim_state, set by the engine: True / False / None
         self.sim_state = None
+        # (OW2) the engine's make_it_offline (True / False / None: not set up yet), set by the engine
+        self.make_it_offline = None
         self.unique_id = self.get_device_uuid()
         # self.xparo_website_url = ""
 
@@ -327,6 +329,11 @@ class XP_Database():
         sim = self.sim_state() if callable(self.sim_state) else None
         if sim is True:
             return_dict['data']['sim'] = True
+        # (OW2) make_it_offline:=true: kept as data["make_it_offline"] like
+        # "sim" (this info replaces the robot's data; the heartbeat says it too)
+        offline = self.make_it_offline() if callable(self.make_it_offline) else None
+        if offline is True:
+            return_dict['data']['make_it_offline'] = True
 
         # No command_for override, unlike ROBOT_HEARTBEAT just below this --
         # this is deliberately sent over whichever transport is actually
