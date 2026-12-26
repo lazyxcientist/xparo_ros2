@@ -43,6 +43,9 @@ class BlackboxOrchestrator:
         self.DISK_MAX_PCT = 90.0
         self.DISK_TARGET_PCT = 70.0
         self.CHECK_INTERVAL = 15  # Faster checks for testing
+        # Recordings the server refused as too large (HTTP 413): kept on
+        # disk, not sent again until this process restarts.
+        self._too_large = set()
 
         if not os.path.exists(self.BAG_DIR):
             os.makedirs(self.BAG_DIR, exist_ok=True)
@@ -200,6 +203,7 @@ class BlackboxOrchestrator:
         # yet, we can try all.
         session_open = self.rosbag_control is not None and self.rosbag_control.state in (WRITING, PAUSED)
         target_bags = all_bags[:-1] if session_open else all_bags
+        target_bags = [b for b in target_bags if b not in self._too_large]
 
         if not target_bags:
             # Deliberately quiet when there's genuinely nothing recorded
@@ -210,7 +214,7 @@ class BlackboxOrchestrator:
             # from "nothing to do at all") is exactly what let the real
             # *.mcap vs *.mcap.zstd glob bug above go unnoticed for so
             # long -- there was no signal either way.
-            if all_bags:
+            if [b for b in all_bags if b not in self._too_large]:
                 print(f"[UPLOAD] {len(all_bags)} bag file(s) on disk, all excluded (current session still open).")
             return
 
@@ -249,6 +253,13 @@ class BlackboxOrchestrator:
                     if response.status_code in [200, 201]:
                         self._remove_bag_and_metadata(bag_path)
                         print(f"[SUCCESS] Server confirmed receipt. Deleted: {filename}")
+                    elif response.status_code == 413:
+                        # Sending it again every cycle would only use up the
+                        # robot's data; the newer recordings go on.
+                        self._too_large.add(bag_path)
+                        size_mb = os.path.getsize(bag_path) / (1024 * 1024)
+                        print(f"[TOO LARGE] The server does not take {filename} ({size_mb:.0f} MB). "
+                              f"It stays on this robot: {bag_path}")
                     else:
                         print(f"[FAILED] Server status {response.status_code}: {response.text}")
             except Exception as e:

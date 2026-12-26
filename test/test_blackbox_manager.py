@@ -398,3 +398,29 @@ class TestDiscardBootSessionBags:
             orchestrator._process_uploads()
 
         assert mock_post.call_count == 1
+
+
+class TestARecordingTheServerRefusesAsTooLarge:
+    """The server answers 413 above its limit (core/body_limit.py, 1 GiB)."""
+
+    def test_it_is_kept_sent_once_and_the_newer_ones_go_on(self, tmp_path, capsys):
+        orchestrator = _make_orchestrator(tmp_path)
+        big, small = tmp_path / 'old_big.mcap', tmp_path / 'new_small.mcap'
+        for k, path in enumerate((big, small)):
+            path.write_bytes(b'data')
+            os.utime(path, (1e9 + k, 1e9 + k))
+        sent = []
+
+        def post(url, files, **kwargs):
+            name = os.path.basename(files['bag_file'].name)
+            sent.append(name)
+            return MagicMock(status_code=413 if name == big.name else 201, text='')
+
+        with patch('xparo.blackbox_manager.requests.post', side_effect=post), \
+                patch.object(orchestrator, '_is_boot_session_bag', return_value=False):
+            for _ in range(3):
+                orchestrator._process_uploads()
+
+        assert sent == [big.name, small.name]
+        assert big.exists() and not small.exists()
+        assert str(big) in capsys.readouterr().out

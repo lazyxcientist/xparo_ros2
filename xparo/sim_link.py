@@ -11,8 +11,8 @@ node's own use_sim_time: the node stays on wall time, its timers would stop with
     xparo_open_browser  auto (default): open the link in a browser when this machine has a desktop; false: print it.
     xparo_task          optional: the task the World page preselects (&task=<xparo_task>).
     xparo_make_it_offline  (the launch's make_it_offline:=) true: the link also asks for &offline=1 -- the World page
-                        downloads the map around the robot's spawn into the browser on its first load, then goes
-                        Private (the project room) there; later loads use the kept map. Default false. The heartbeat
+                        is then never in Live (it opens Private, the project room) and downloads the map around the
+                        robot's spawn into the browser on its first load; later loads use the kept map. Default false. The heartbeat
                         tells the website too ("make_it_offline"), so the project's "Enter sim world" does the same.
 
 In sim mode:

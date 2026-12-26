@@ -122,13 +122,16 @@ and robot_state_publisher publish them) and connect. The World then publishes
 - `xparo_task:="<task title or id>"` (optional) opens the World with that task
   selected in its Tasks view; the title is matched with case ignored. For
   example `xparo_task:="Patrol A"`.
-- `make_it_offline:=true` (default `false`) adds `&offline=1` to the link. On
-  its first load the World page downloads the map around the robot's spawn
-  (1 km) into the browser, then switches from Live (the shared open world) to
-  Private (your project's own room) there. Later loads use the kept map, and
+- The link opens Private, your project's own room: nobody outside the project
+  sees the robot. **Go Live** on the page's start card, or World > Room, takes
+  it to Live, the shared open world.
+- `make_it_offline:=true` (default `false`) adds `&offline=1` to the link. The
+  page is then never in Live, and on its first load it downloads the map around
+  the robot's spawn (1 km) into the browser. Later loads use the kept map, and
   you can manage the kept areas in World > Room > Offline areas. The
-  heartbeat tells the website too, so the project's **Enter sim world** does
-  the same once in each browser.
+  heartbeat tells the website too, so while such a robot is there the project's
+  **Enter sim world** opens Private, and once in each browser it downloads the
+  map too.
 - The link is only printed, not opened, over SSH, as root, in Docker or WSL,
   without a desktop, or with `xparo_open_browser:=false`. Open it on the
   machine that runs rosbridge: the page connects to `localhost:9090`.
@@ -231,15 +234,24 @@ is open or a task runs.
 - Keep rosbridge's `send_action_goals_in_new_thread` at its default, true:
   with false, a World goal holds rosbridge's incoming queue for the whole
   goal, so no `/clock` or `/tf` from the World gets in and a cancel waits.
-- **Cancel** in the Tasks view, the E-stop key (K), Disconnect and closing
-  the tab cancel the goal. Disconnect waits up to 2 s for Nav2 to confirm.
+- **Cancel** in the Tasks view, the World's emergency stop (the **Stop**
+  button or K), Disconnect and closing the tab cancel the goal. Disconnect
+  waits up to 2 s for Nav2 to confirm.
   A goal left behind when the connection dropped, or by a Disconnect Nav2
   didn't confirm, is cancelled at the next connect to the same rosbridge URL from
   the same project within 15 minutes; that cancels every goal
   `/navigate_to_pose` has, one sent from RViz too.
-- After the E-stop, `/cmd_vel` from ROS (Nav2's too) is held until **Resume
-  ROS commands** in the bridge's panel; a task that would use Nav2 doesn't
-  start until then.
+- After the emergency stop, `/cmd_vel` from ROS (Nav2's too) and every task
+  are refused until you press **Release** on the page (or **Resume ROS
+  commands** in the bridge's panel). ROS 2 sees it as `/xparo/estop`
+  (`std_msgs/msg/Bool`, true while stopped, 5 Hz).
+- `/xparo/real_time_factor` (`std_msgs/msg/Float32`, about 1 Hz) is the
+  simulated seconds per real second. Under 1.0 the World runs slower than
+  real time on that computer: Nav2 and SLAM follow `/clock`, but a node on
+  wall time (`use_sim_time` false) sees a slow robot.
+- `/odom` and `/tf` go out at their own times. A node that looks a transform up
+  at the time of an `/odom` message gives the lookup a timeout of 50 ms, or it
+  can fail with "extrapolation into the future".
 - While a ROS node drives `/cmd_vel` through the bridge (a teleop), a World
   task doesn't start; a task on the built-in driver stops when one starts.
   One driver at a time.
@@ -385,10 +397,12 @@ ros2 topic pub -r 10 /diff_drive_controller/cmd_vel geometry_msgs/msg/TwistStamp
 
 - The World's Joints panel (Robot sheet) shows **commanded by ROS** on each
   joint your controllers drive; **Take back** there ignores that joint's
-  commands until **Let ROS drive**. The E-stop key (K) stops everything and
-  holds new commands until **Resume ROS commands** in the ROS 2 panel (or a
-  new task run). After Resume your controllers' latest command applies at
-  once: an arm jumps to where its controller now wants it.
+  commands until **Let ROS drive**. The emergency stop (**Stop** or K) stops
+  the base and every joint where they are and holds new ROS commands until
+  **Release** on the page (or **Resume ROS commands** in the ROS 2 panel).
+  The Joints panel's own sliders still move a joint. After Release your
+  controllers' latest command applies at once: an arm jumps to where its
+  controller now wants it.
 - As soon as `ros2_control_node` runs, the plugin sends every command
   interface's value, 0.0 until a controller writes one (or the joint's state
   interface `initial_value`), so the arm goes to 0 then. A deactivated
@@ -404,8 +418,8 @@ ros2 topic pub -r 10 /diff_drive_controller/cmd_vel geometry_msgs/msg/TwistStamp
   `/joint_states` (the others, a caster or a mimic finger, still go out),
   so the two don't fight in RViz; the ROS 2 panel says so.
 - Effort commands are not simulated.
-- A wheel whose URDF axis points along -y reports its velocity with the sign
-  flipped, so a velocity loop closed through its state sees it inverted.
+- A wheel's `/joint_states` position and velocity follow its own joint axis,
+  mirrored wheels (axis along -y) included.
 - A relative `joint_commands_topic` or `joint_states_topic` is taken in the root
   namespace; with a namespaced controller_manager give absolute names.
 - Velocity commands lapse 500 ms (wall time) after the last: below about 2

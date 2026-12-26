@@ -157,9 +157,10 @@ class Xparo(Node):
             self, "xparo_open_browser", xparo_config.get("xparo_open_browser", "auto"))
         # Optional: the task the World page preselects.
         self.xparo_task = declare_text_parameter(self, "xparo_task", xparo_config.get("xparo_task", ""))
-        # (OW2) the launch's make_it_offline:=true: the World page downloads
-        # the map around the spawn on its first load and goes Private there
-        # (the link's &offline=1, and the heartbeat's "make_it_offline").
+        # (OW2, LV1) the launch's make_it_offline:=true: the World page is
+        # never in Live (it opens Private) and downloads the map around the
+        # spawn on its first load (the link's &offline=1, and the heartbeat's
+        # "make_it_offline").
         self.xparo_make_it_offline = declare_text_parameter(
             self, "xparo_make_it_offline", xparo_config.get("xparo_make_it_offline", "false"))
 

@@ -199,7 +199,7 @@ def generate_launch_description():
             DeclareLaunchArgument('use_sim_time',                       default_value=use_sim_time,                     description='"true": a simulation with XPARO World as the simulator (opens its page once); "auto": when robot_state_publisher runs on sim time; "false": never. The xparo node itself stays on wall time'),
             DeclareLaunchArgument('xparo_open_browser',                 default_value=xparo_open_browser,               description='in sim mode: "auto" opens the XPARO World link in a browser when there is a desktop; "false" only prints it'),
             DeclareLaunchArgument('xparo_task',                         default_value=xparo_task,                       description='in sim mode: the task the XPARO World page preselects (optional)'),
-            DeclareLaunchArgument('make_it_offline',                    default_value=make_it_offline,                  description='"true": the XPARO World page downloads the map around the robot\'s spawn into the browser for offline use on its first load, then switches to Private (the project room); later loads use the kept map. Default "false"'),
+            DeclareLaunchArgument('make_it_offline',                    default_value=make_it_offline,                  description='"true": the XPARO World page is never in Live (it opens Private, the project room) and downloads the map around the robot\'s spawn into the browser for offline use on its first load; later loads use the kept map. Default "false"'),
 
 
 
