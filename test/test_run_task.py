@@ -26,7 +26,7 @@ class TestHandleRunTaskDirect:
 
         handle_run_task(
             executor,
-            {"task_id": "t1", "tree_xml": "<LoadNextDelivery />", "blackboard": {}, "save_task_history": False},
+            {"task_id": "t1", "tree_xml": "<AlwaysSuccess />", "blackboard": {}, "save_task_history": False},
             responses.append,
             # A development robot runs any task stage -- this test is
             # about success reporting, not stage gating (see
@@ -171,7 +171,7 @@ class TestHandleRunTaskStageGating:
 
         handle_run_task(
             executor,
-            {"task_id": "t7", "tree_xml": "<LoadNextDelivery />", "blackboard": {}, "stage": "production"},
+            {"task_id": "t7", "tree_xml": "<AlwaysSuccess />", "blackboard": {}, "stage": "production"},
             responses.append,
             xparo_stage="development",
         )
@@ -227,7 +227,7 @@ class TestRunTaskOnWsMessageRoundTrip:
 
         engine.on_ws_message('ws', {"RUN_TASK": {
             "task_id": "abc-123",
-            "tree_xml": "<LoadNextDelivery />",
+            "tree_xml": "<AlwaysSuccess />",
             "blackboard": {},
             "save_task_history": False,
         }})
@@ -376,7 +376,7 @@ class TestStageVersions:
         return responses, history, started, executor
 
     def test_report_and_history_carry_the_version_fields(self):
-        val = {"task_id": "t1", "tree_xml": "<LoadNextDelivery />", "blackboard": {}, "save_task_history": True,
+        val = {"task_id": "t1", "tree_xml": "<AlwaysSuccess />", "blackboard": {}, "save_task_history": True,
                "stage": "production", "tree_name": "patrol", "tree_stage": "production", "tree_version": "v-1",
                "tree_version_at": "2026-11-02T14:05:00+00:00", "tree_hash": "abc123"}
         responses, history, started, _ = self._run(val, xparo_stage="production")
@@ -403,7 +403,7 @@ class TestStageVersions:
 
         def disk(name):
             loaded.append(name)
-            return "<LoadNextDelivery />"
+            return "<AlwaysSuccess />"
         val = {"task_id": "t1", "tree_xml": '<SubTree ID="dock_seq"/>', "blackboard": {}, "stage": "development",
                "tree_version": "v-1", "tree_stage": "development"}
         responses, _, _, _ = self._run(val, subtree_resolver=disk)

@@ -142,6 +142,7 @@ class DjangoWsTransport(Transport):
         self._set_secret(secret_key)
 
     def _set_secret(self, secret_key):
+        self._has_secret = bool(str(secret_key or '').strip())
         self.website_full_url = self.website_base_url +'/chatbot_api/'+str(secret_key)+'/'+str(self.project_id)+'/'
         self.socket_full_url = self._socket_base_url + '/ws/chatbot_api/'+str(secret_key)+'/'+str(self.project_id)+'/'
 
@@ -298,6 +299,8 @@ class DjangoWsTransport(Transport):
     def send(self,message,command_for=None):
         if not command_for:
             command_for=self._effective_transport()
+        if not self._has_secret:
+            return False  # engine.py's _wait_for_sign_in says why; the heartbeat used to print a <Response [404]> each time
         try:
             if command_for=="websocket":
                 ws = getattr(self, "ws", None)

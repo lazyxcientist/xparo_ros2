@@ -3,9 +3,10 @@ page chat. A question published on /xparo/ask_task goes to the XPARO
 server (ask_bot_task_call), whose AI picks the task whose AI prompt
 matches. The pick comes back as a task_call {task_id, title, params,
 timeout_s} and is offered like the dashboard's "Call now" card: published
-on /xparo/task_call, then run when "call" arrives on /xparo/task_call_confirm
-or automatically after timeout_s (15 s); "cancel" ends a test run without
-calling anything. Only one offer is pending at a time; a new one replaces it.
+on /xparo/task_call, then run only when "call" arrives on
+/xparo/task_call_confirm within timeout_s (15 s). "cancel" drops the offer,
+and without an answer it ends as "expired": a robot never moves on the AI's
+pick alone. Only one offer is pending at a time; a new one replaces it.
 """
 import threading
 
@@ -58,14 +59,14 @@ class TaskCallOffer:
         return True
 
     def _expire(self, call):
-        # the countdown ended with no answer: call it, like the dashboard card
+        # the countdown ended with no answer: nothing runs, like the
+        # dashboard card (apps/AI_assistant/task_call.py)
         with self._lock:
             if self._pending is not call:
                 return
             self._pending = None
             self._timer = None
-        self._publish({**call, "status": "called"})
-        self._run_task(call["task_id"], call["params"] or None)
+        self._publish({**call, "status": "expired"})
 
     def _take(self):
         with self._lock:

@@ -5,9 +5,9 @@
     xparo-robot --project-id <your-project-id> [--stage development]
     (or: python3 -m xparo.standalone ...; XPARO_PROJECT_ID works instead of --project-id)
 
-The secret key is needed only on the first start; the robot then uses its own saved credential, which is
-kept inside the venv with the robot's data (keep the venv; never `sudo pip`). The environment keeps the key
-out of `ps` and shell history; --secret-key still works.
+The secret key is needed only on the first start; the robot then uses its own saved credential. The robot's
+data is kept inside the venv (keep the venv; never `sudo pip`), a second copy of the credential in
+~/.config/xparo. The environment keeps the key out of `ps` and shell history; --secret-key still works.
 
 This runs the same Engine the ROS 2 node (xparo_ros.py) drives: the connection and this robot's own
 credential, the heartbeat, the dashboard's remote tools (terminal, files, health, OTA status), synced tasks

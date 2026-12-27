@@ -508,6 +508,7 @@ def _totals(rows, tree_ticks):
 def _failure_path(root, stats):
     """Follows FAILURE down from the root to the node that caused it."""
     node, gate = _real(root)
+    alone = True      # nothing else failed beside it, as a Fallback's other children do
     while True:
         if gate is not None and gate.last_gate in ("failure", "while"):
             return _describe_node(node, gate.feedback_message or "its condition failed")
@@ -520,7 +521,9 @@ def _failure_path(root, stats):
                 failing.append((s.last or 0, real, child_gate))
         if not failing:
             s = stats.get(node.id)
-            return _describe_node(node, _default_reason(node) or (s.note if s and s.note else "returned FAILURE"))
+            found = _describe_node(node, _default_reason(node) or (s.note if s and s.note else "returned FAILURE"))
+            return dict(found, placeholder=True) if alone and getattr(node, "PLACEHOLDER", False) else found
+        alone = alone and len(failing) == 1
         _, node, gate = max(failing, key=lambda item: item[0])
 
 

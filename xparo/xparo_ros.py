@@ -177,8 +177,8 @@ class Xparo(Node):
         self.dash_send = self.create_publisher(String,"/xparo/response",10)
         # AI task calling (xparo/task_call.py): ask in plain words on
         # /xparo/ask_task; the task the AI picks (by its AI prompt) is
-        # offered on /xparo/task_call and runs on "call" sent to
-        # /xparo/task_call_confirm, or by itself after 15 s; "cancel" stops it.
+        # offered on /xparo/task_call and runs only on "call" sent to
+        # /xparo/task_call_confirm within 15 s; "cancel" drops the offer.
         self.ask_task_sub = self.create_subscription(String, '/xparo/ask_task', self.ask_task_cb, 10)
         self.task_call_confirm_sub = self.create_subscription(String, '/xparo/task_call_confirm', self.task_call_confirm_cb, 10)
         self.task_call_pub = self.create_publisher(String, '/xparo/task_call', 10)
@@ -398,7 +398,7 @@ class Xparo(Node):
                 data = {
                     "node_name": event.node_name,
                     "node_type": event.node_name,
-                    "uid": event.uid,
+                    "uid": getattr(event, "uid", 0),  # Humble's message has none
                     "prev": str(event.previous_status),
                     "curr": str(event.current_status),
                     "timestamp": ts,

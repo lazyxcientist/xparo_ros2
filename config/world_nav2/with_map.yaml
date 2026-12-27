@@ -1,0 +1,10 @@
+# world_nav2_launch.py adds this to nav2_<ROS_DISTRO>.yaml when you give it map:=. Nav2 then knows the walls of your map
+# before the lidar sees them; around the map everything is free until the lidar sees something.
+# With your own params_file:= it is not added: put these lines into your file if you want the same.
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: True

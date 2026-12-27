@@ -8,7 +8,6 @@ blackboard values can change between ticks, e.g. a Script node earlier in
 the same Sequence assigning a value a later sibling reads.
 """
 import re
-import time
 
 import py_trees
 from py_trees import common
@@ -59,43 +58,34 @@ def write_output(raw_attrs, blackboard, key, value):
 
 
 class StubActionNode(py_trees.behaviour.Behaviour):
-    """Honest-scoping base for every leaf tag this repo has zero real
-    subsystem to hook into yet (confirmed by grep at planning time: no
-    audio/TTS/docking/battery-telemetry/Nav2-action-client infrastructure
-    anywhere in this repo, only a passive BehaviorTreeLog *subscription*).
-    Resolves its attributes, logs them, holds RUNNING for
-    SIMULATED_DELAY_S, then returns SUCCESS -- so the full parse->build->
-    resolve->tick->relay pipeline is genuinely exercisable end-to-end
-    today, while real hardware wiring is called out explicitly as
-    follow-up work rather than silently faked as "done". Subclasses set
-    TAG (for logging) and REQUIRED_ATTRS (passed to resolve_attrs).
+    """Base for the action nodes XPARO World acts out and a robot has nothing
+    behind yet (no speech, sound, dock, battery reading, delivery queue...).
+
+    On a robot such a node FAILS, and the task report says it is not
+    available on this robot yet. It used to wait 0.3 s and return SUCCESS, so
+    a task that spoke, docked or checked the battery "passed" without doing
+    any of it (I7-5): a false success is worse than a missing feature.
+    Subclasses set TAG, REQUIRED_ATTRS (a missing input is reported first)
+    and MISSING, what the robot lacks, in words.
     """
+
+    PLACEHOLDER = True     # it fails every time: no retry is asked for (executor._failure_path)
 
     TAG = "StubAction"
     REQUIRED_ATTRS = ()
-    SIMULATED_DELAY_S = 0.3
+    MISSING = "nothing on the robot does this"
 
     def __init__(self, name, attrs, blackboard):
         super().__init__(name=name)
         self.attrs = attrs
         self.blackboard = blackboard
-        self._started_at = None
-
-    def initialise(self):
-        self._started_at = None
 
     def update(self):
         try:
-            resolved = resolve_attrs(self.attrs, self.blackboard, required=self.REQUIRED_ATTRS)
+            resolve_attrs(self.attrs, self.blackboard, required=self.REQUIRED_ATTRS)
         except BlackboardKeyError as e:
             self.feedback_message = str(e)
             return common.Status.FAILURE
-
-        if self._started_at is None:
-            self._started_at = time.monotonic()
-            self.feedback_message = f"[STUB] {self.TAG}: {resolved}"
-            print(f"[bt_engine STUB] {self.TAG} ({self.name}): {resolved}")
-
-        if time.monotonic() - self._started_at < self.SIMULATED_DELAY_S:
-            return common.Status.RUNNING
-        return common.Status.SUCCESS
+        self.feedback_message = (f"{self.TAG} is not available on this robot yet: {self.MISSING}. "
+                                 f"For the real thing, write a code node")
+        return common.Status.FAILURE

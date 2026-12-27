@@ -582,7 +582,7 @@ pytest -c ros_packages/pytest.ini ros_packages/src/xparo/test/test_sim_link.py
 ```
 
 Live, against a local server whose robot-sync answers carry `world_url`, with robot_state_publisher on sim time
-(README, "Test in XPARO World": `tb4_simulation_launch.py use_simulator:=False`, or the `ros2 run robot_state_publisher` command under "Without Nav2's simulation launch") and `ros2 launch xparo xparo_launch.py ... xparo_environment:=local`:
+(README, "Test in XPARO World": `world_nav2_launch.py ... xparo:=false`) and `ros2 launch xparo xparo_launch.py ... xparo_environment:=local`:
 `[xparo world] Sim mode: robot_state_publisher runs on sim time ...`, the model's `[xparo urdf] ... synced`
 line, then `[xparo world] XPARO World: <link>&ros=1 (opened in your browser; press Start there)`. Stop the node
 process (not the launch): the respawned node prints `... (opened earlier in this launch)` and opens nothing.

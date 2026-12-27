@@ -6,6 +6,8 @@
   <description>this package provide a fully functional brain to your robot</description>
   <maintainer email="jangidpankaj2580@gmail.com">pankaj</maintainer>
   <license>MIT</license>
+  <!-- models/turtlebot3_waffle only (Nav2's model of ROBOTIS' TurtleBot 3): see the LICENSE file there -->
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
@@ -17,6 +19,14 @@
   <exec_depend>xacro</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
 
+  <!-- What launch/world_nav2_launch.py starts (Nav2 in XPARO World, about 600 MB). rosdep installs it only with
+       XPARO_WORLD=1 in its environment (README, "Test in XPARO World"). A robot must not get it by itself: the
+       dashboard's Update button (xparo/ota.py) installs everything that rosdep finds missing here. -->
+  <exec_depend condition="$XPARO_WORLD == 1">rosbridge_server</exec_depend>
+  <exec_depend condition="$XPARO_WORLD == 1">robot_state_publisher</exec_depend>
+  <exec_depend condition="$XPARO_WORLD == 1">slam_toolbox</exec_depend>
+  <exec_depend condition="$XPARO_WORLD == 1">navigation2</exec_depend>
+  <exec_depend condition="$XPARO_WORLD == 1">rviz2</exec_depend>
 
   <!-- <depend>python3-pyaudio</depend> -->
 

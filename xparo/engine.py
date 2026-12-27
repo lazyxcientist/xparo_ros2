@@ -66,6 +66,14 @@ SERVER_ACCEPTED_KEY = "robot_info_added"
 CREDENTIAL_RETRY_BASE_SECONDS = 5
 CREDENTIAL_RETRY_MAX_SECONDS = 300
 RETIRED_RECHECK_SECONDS = 300
+# No key and no saved sign-in: what the terminal says (at once, then as often as this), and how often the robot looks
+# whether one has been saved in the meantime.
+NOT_SIGNED_IN = ("This computer has not signed in to project {project} yet, so XPARO can't see this robot. Stop here "
+                 "(Ctrl+C) and start the same command once with the project's secret key: add "
+                 "xparo_secret_key:=<your secret key>, or set XPARO_SECRET_KEY before it. You make a key on the "
+                 "project's Dashboard page (Secret Key Manager). Later starts don't need it.")
+SIGN_IN_REMINDER_SECONDS = 60
+SIGN_IN_CHECK_SECONDS = 5
 # A server-message key with any of these in its name never goes out on
 # /xparo/response (see on_ws_message's republish step).
 _PRIVATE_KEY_WORDS = ("token", "credential", "secret", "password", "env", "api_key")
@@ -89,6 +97,17 @@ def _write_if_changed(path, content):
     with open(path, 'w') as file:
         file.write(content)
     return True
+
+
+def home_credential_path(project_id, device_id):
+    """The second place of a robot's own credential, outside the workspace. The first one (config/credential.json) lies
+    in install/ and went with every `rm -rf build install log`: the robot could then not sign in any more, not even with
+    the project's key, until the Owner reset its sign-in. It also holds one project only, so a computer that went from
+    project A to B and back was refused by A. Here is one file per project and device id, the two things the server
+    knows a robot by; a copied disk image has another device id and doesn't use it."""
+    folder = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", f"{project_id}_{device_id}")[:200]
+    return os.path.join(folder, "xparo", "sign_in", name + ".json")
 
 
 class Engine():
@@ -257,6 +276,9 @@ class Engine():
         self.xparo_stage = xparo_stage
         persisted_credential = self._load_persisted_credential()
         effective_secret = persisted_credential or secret_key
+        if persisted_credential and not os.path.exists(self._home_credential_path()):
+            self._keep_credential_at_home(persisted_credential)  # signed in before there was a second place
+        self._needs_sign_in = xparo_transport != "tethered_tcp" and connection_type != "offline"
 
         # Everything about *how* a message actually gets to its peer lives
         # in the transport (see transports/base.py's Transport ABC
@@ -320,18 +342,43 @@ class Engine():
         getting used instead of a brand new xparo_secret_key launch
         argument for an unrelated project, producing a confusing 403 with
         no indication the supplied secret was never actually tried.
+
+        Two places are read, see home_credential_path; if they differ (the
+        robot got a new credential from another workspace), the one written
+        last counts.
         """
+        newest = None
+        for path in (self.xparo_credential_path, self._home_credential_path()):
+            try:
+                with open(path, 'r') as file:
+                    stored = json.load(file)
+                written = os.path.getmtime(path)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(stored, dict) or stored.get('project_id') != self.project_id or not stored.get('value'):
+                continue
+            if newest is None or written > newest[0]:
+                newest = (written, stored['value'])
+        return newest[1] if newest else None
+
+    def _home_credential_path(self):
+        return home_credential_path(self.project_id, XP_Database.get_device_uuid(None))
+
+    def _keep_credential_at_home(self, raw_value):
+        path = self._home_credential_path()
         try:
-            with open(self.xparo_credential_path, 'r') as file:
-                stored = json.load(file)
-        except (FileNotFoundError, json.JSONDecodeError):
-            return None
-        if stored.get('project_id') != self.project_id:
-            return None
-        return stored.get('value') or None
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            self._write_credential(path, raw_value)
+        except OSError as error:
+            print(f"Couldn't keep a second copy of this robot's sign-in in {os.path.dirname(path)} ({error}). "
+                  "Deleting the workspace's install folder will then sign this robot out.")
 
     def _persist_credential(self, raw_value):
         os.makedirs(os.path.dirname(self.xparo_credential_path), exist_ok=True)
+        self._write_credential(self.xparo_credential_path, raw_value)
+        self._keep_credential_at_home(raw_value)
+
+    def _write_credential(self, path, raw_value):
         # Finding F3 (LOW): this is the robot's live auth secret for the
         # Django server -- written with default open() permissions
         # (confirmed live: 0644, readable by any local user on the
@@ -340,7 +387,7 @@ class Engine():
         # from the moment the file is created (no window where a default-
         # permission file briefly exists), and the umask can only narrow
         # it further, never widen it.
-        fd = os.open(self.xparo_credential_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, 'w') as file:
             json.dump({'value': raw_value, 'project_id': self.project_id}, file)
 
@@ -362,6 +409,13 @@ class Engine():
         secret typed by an operator has nothing to fall back to and should
         keep failing normally.
         """
+        if not self._has_project_key():
+            # Nothing to fall back to. With an empty key the server answered 500, the log said "overloaded" and the
+            # credential was never tried again. The transport goes on by itself with the credential, less and less often.
+            print("This launch has no project secret key to sign in with instead. If the robot's sign-in was reset on "
+                  "the dashboard, start it once with xparo_secret_key:=<your secret key>. If its key was only frozen, or "
+                  "the robot retired, it comes back by itself once that is undone.")
+            return
         # The credential file is kept (it used to be deleted here): a key
         # freeze rejects it only for as long as the key is frozen, and the
         # server replaces it on the next connection if the robot's
@@ -660,7 +714,30 @@ class Engine():
 
     #########################################################################################
     def connect(self):
+        if self._needs_sign_in and not self._using_persisted_credential and not self._has_project_key():
+            threading.Thread(target=self._wait_for_sign_in, daemon=True).start()
+            return
         self.transport.connect()
+
+    def _has_project_key(self):
+        return bool(str(self._raw_secret_key or "").strip())
+
+    def _wait_for_sign_in(self):
+        """Neither a key nor a saved credential for this project. The robot used to call the server without one; that was
+        answered with a 500, and the log said "it is probably being deployed or is overloaded" for ever. Now it says what
+        to do, and connects by itself once a sign-in is saved (another start with the key, a file put back)."""
+        said = None
+        while True:
+            if said is None or time.monotonic() - said >= SIGN_IN_REMINDER_SECONDS:
+                said = time.monotonic()
+                print(NOT_SIGNED_IN.format(project=self.project_id))
+            time.sleep(SIGN_IN_CHECK_SECONDS)
+            credential = self._load_persisted_credential()
+            if credential:
+                print("A sign-in for this project has been saved: connecting.")
+                self.transport = self._make_django_transport(credential, persisted=True)
+                self.transport.connect()
+                return
 
     def private_send(self,message,command_for=None):
         return self.transport.send(message, command_for=command_for)
@@ -743,10 +820,12 @@ class Engine():
     def ask_task_call(self, question):
         """/xparo/ask_task: ask the server's AI which task this question
         calls (by each task's AI prompt). The answer's task_call is offered
-        through self.task_call (xparo/task_call.py) -- Call now / Cancel /
-        auto-call after 15 s, the same as the dashboard's Tasks chat."""
+        through self.task_call (xparo/task_call.py) -- it runs only on
+        "call" within 15 s, the same as the dashboard's Tasks chat.
+        waits_for_call says just that: the server gives a robot without it
+        no task, because older packages started the pick by themselves."""
         self._send_dict({"ask_bot_task_call": {"unique_id": self.local_database.unique_id,
-                                               "question": str(question)}})
+                                               "question": str(question), "waits_for_call": True}})
 
     def send(self,message,remote_name="default"):
         filtered_data = json.dumps({"ask_bot_api":{"unique_id":self.local_database.unique_id, "data":{"from robot":"testing one.."},"question":message}})

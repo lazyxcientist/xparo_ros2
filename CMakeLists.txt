@@ -56,6 +56,12 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME}/
 )
 
+# models/turtlebot3_waffle: a robot for a first drive in XPARO World (world_nav2_launch.py), Nav2's own model
+install(DIRECTORY
+  models
+  DESTINATION share/${PROJECT_NAME}/
+)
+
 
 install(DIRECTORY
   custom_behaviors/
@@ -84,6 +90,13 @@ install(PROGRAMS
   ${PROJECT_NAME}/xparo_ros.py
   DESTINATION lib/${PROJECT_NAME}
   RENAME xparo_ros
+)
+
+# "ros2 run xparo go_ahead 2": a goal for Nav2, counted from the robot
+install(PROGRAMS
+  ${PROJECT_NAME}/go_ahead.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME go_ahead
 )
 
 

@@ -1,8 +1,9 @@
-"""STUB -- no audio-playback subsystem exists in this repo yet.
-# TODO(hardware): wire to a real audio-playback subsystem (topic/service/
-# action -- whichever this robot's actual audio stack expects).
-See nodes/base.py's StubActionNode docstring for the honest-scoping
-rationale shared by every stub in this package.
+"""PlayAudio: in XPARO World it plays a chime.
+
+On a robot it FAILS with "not available on this robot yet": nothing here plays
+sound files.
+# TODO(hardware): this robot's audio playback.
+See nodes/base.py's StubActionNode.
 """
 from .base import StubActionNode
 
@@ -10,3 +11,4 @@ from .base import StubActionNode
 class PlayAudioNode(StubActionNode):
     TAG = "PlayAudio"
     REQUIRED_ATTRS = ("file_path",)
+    MISSING = "it does not play sound files"

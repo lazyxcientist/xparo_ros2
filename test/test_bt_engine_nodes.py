@@ -18,7 +18,6 @@ from xparo.bt_engine.nodes.notify_patient import NotifyPatientNode
 from xparo.bt_engine.nodes.param_set import ParamSetNode, build_parameter_value
 from xparo.bt_engine.nodes.play_audio import PlayAudioNode
 from xparo.bt_engine.nodes.speak_text import SpeakTextNode
-from xparo.bt_engine.nodes.navigate_to import NavigateToNode
 from xparo.bt_engine.nodes.wait import WaitNode
 
 
@@ -41,15 +40,13 @@ class TestStubNodes:
             (SpeakTextNode, {"text": "{message}"}),
             (NotifyPatientNode, {"tray": "A"}),
             (LoadNextDeliveryNode, {}),
-            (NavigateToNode, {"location": "{dest}"}),
         ],
     )
-    def test_stub_resolves_and_succeeds(self, cls, attrs):
-        blackboard = {"sound_path": "/opt/sound.mp3", "message": "hello", "dest": "bed-3"}
+    def test_stub_resolves_and_fails_as_not_available(self, cls, attrs):
+        blackboard = {"sound_path": "/opt/sound.mp3", "message": "hello"}
         node = cls(name=cls.__name__, attrs=attrs, blackboard=blackboard)
-        node.SIMULATED_DELAY_S = 0  # don't slow the suite down over a stub's fake delay
-        status = _tick_to_completion(node)
-        assert status == common.Status.SUCCESS
+        assert _tick_to_completion(node) == common.Status.FAILURE
+        assert "is not available on this robot yet" in node.feedback_message
 
     @pytest.mark.parametrize(
         "cls,attrs",
@@ -62,11 +59,7 @@ class TestStubNodes:
     def test_stub_fails_when_a_required_attr_is_unresolved(self, cls, attrs):
         node = cls(name=cls.__name__, attrs=attrs, blackboard={})
         assert node.update() == common.Status.FAILURE
-
-    def test_stub_holds_running_for_the_simulated_delay(self):
-        node = PlayAudioNode(name="p", attrs={"file_path": "/x.mp3"}, blackboard={})
-        node.SIMULATED_DELAY_S = 10  # long enough that the first tick can't have finished
-        assert node.update() == common.Status.RUNNING
+        assert "is required" in node.feedback_message
 
 
 class TestWaitNode:

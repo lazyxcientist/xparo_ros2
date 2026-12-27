@@ -8,8 +8,7 @@ Builder calling convention: every entry is a callable
 where `attrs` is the element's raw (unresolved) attribute dict, `children`
 is the list of already-built py_trees children (empty for leaves), and
 `ros_node` is the live rclpy Node hosting this tree (None when ticking
-offline, as every test does) -- only Phase 10's ParamSet actually uses it
-so far. Leaf node builders resolve their own "{name}" attributes against
+offline, as most tests do) -- only ParamSet and NavigateTo use it. Leaf node builders resolve their own "{name}" attributes against
 blackboard at tick time, not here at build time -- blackboard values can
 change between ticks (e.g. a Script node earlier in a Sequence assigning a
 value a later sibling reads).
@@ -112,7 +111,12 @@ _register_stub("CheckBatteryLevel", "check_battery_level", "CheckBatteryLevelNod
 _register_stub("SpeakText", "speak_text", "SpeakTextNode")
 _register_stub("NotifyPatient", "notify_patient", "NotifyPatientNode")
 _register_stub("LoadNextDelivery", "load_next_delivery", "LoadNextDeliveryNode")
-_register_stub("NavigateTo", "navigate_to", "NavigateToNode")
+
+
+@register("NavigateTo")
+def _build_navigate_to(name, attrs, blackboard, children, ros_node):
+    from .nodes.navigate_to import NavigateToNode
+    return NavigateToNode(name=name, attrs=attrs, blackboard=blackboard, ros_node=ros_node)
 
 
 # Every other BT.CPP v4 built-in (Inverter, Repeat, Timeout, IfThenElse,

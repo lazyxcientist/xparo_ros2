@@ -287,7 +287,8 @@ def handle_run_task(executor, val, send_response, add_task_history=None, xparo_s
         # is in failed_node/explanation either way.
         "error": "" if outcome in ("success", "failed") else report.get("error", ""),
         "outcome": outcome,
-        "retryable": outcome not in NOT_RETRYABLE,
+        # a node with nothing behind it on this robot fails again, after driving the way again
+        "retryable": outcome not in NOT_RETRYABLE and not (report.get("failed_node") or {}).get("placeholder"),
         "explanation": report.get("explanation", ""),
         "user_message": user_message,
         "failed_node": report.get("failed_node"),

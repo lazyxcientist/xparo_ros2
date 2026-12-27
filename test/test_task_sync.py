@@ -326,7 +326,7 @@ class TestRunTaskFromTopic:
             "blackboard_mapping": {}, "params": [],
         }})
         with open(engine.files["behavior"], "w") as f:
-            f.write('<BehaviorTree ID="MainTree"><LoadNextDelivery /></BehaviorTree>')
+            f.write('<BehaviorTree ID="MainTree"><AlwaysSuccess /></BehaviorTree>')
 
         engine.run_task_from_topic("t1", {})
 
